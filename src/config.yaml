@@ -6,7 +6,7 @@ experiment:
   framework: "pytorch"
 
 camera:
-  target_fps: 150.0          # שונה מ-300 → 150fps (פשרה rPPG + micro-expressions)
+  target_fps: 150.0          # שונה מ-300 -> 150fps (פשרה rPPG + micro-expressions)
   resize_dim: [224, 224]     # ~7GB לניסוי 10 דק' — בטוח ל-SSD
 
 fnirs:
@@ -15,6 +15,7 @@ fnirs:
   stream_name: ""
   expected_srate: 10.17
   zscore_normalize: true
+  send_lsl_markers: false    # כבוי — הסנכרון מתבצע אוטומטית על שעון LSL המשותף ללא צורך ב-Trigger Stream נכנס ב-Aurora
 
 eeg:
   enabled: true
@@ -36,8 +37,8 @@ stimuli:
     - "Speckle_3.csv"
     - "Speckle_4.csv"
     - "Speckle_5.csv"
-    - "Speckle_6.csv"       # נוסף — היה חסר בגרסה המקורית
-  video_base_dir: "."
+    - "Speckle_6.csv"
+  video_base_dir: "./Experiments"
   initial_baseline_sec: 30.0
   inter_subblock_rest_sec: 12.0   # מנוחה בין תתי-בלוקים לטובת HRF של fNIRS
   inter_block_rest_sec: 15.0

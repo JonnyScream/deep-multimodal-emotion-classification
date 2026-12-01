@@ -2,6 +2,7 @@
 Multimodal Synchronized Recorder
 NIRx fNIRS + Unicorn EEG + Basler Camera (150fps)
 כותב וידאו ישירות לדיסק — לא צובר ב-RAM
+מסנכרן אוטומטית מול זרם ה-fNIRS ללא צורך ב-Trigger Stream נכנס ב-Aurora
 """
 
 import argparse
@@ -47,10 +48,10 @@ def classify_video_emotion(video_rel_path):
 # ──────────────────────────────────────────────
 def build_experiment_timeline(stim_cfg):
     timeline = []
-    base_dir = stim_cfg.get("video_base_dir", ".")
-    baseline_sec   = float(stim_cfg.get("initial_baseline_sec", 30.0))
-    subblock_rest  = float(stim_cfg.get("inter_subblock_rest_sec", 12.0))
-    block_rest     = float(stim_cfg.get("inter_block_rest_sec", 15.0))
+    base_dir = stim_cfg.get("video_base_dir", "./Experiments")
+    baseline_sec = float(stim_cfg.get("initial_baseline_sec", 30.0))
+    subblock_rest = float(stim_cfg.get("inter_subblock_rest_sec", 12.0))
+    block_rest = float(stim_cfg.get("inter_block_rest_sec", 15.0))
 
     if baseline_sec > 0:
         timeline.append({
@@ -61,6 +62,7 @@ def build_experiment_timeline(stim_cfg):
 
     csv_files = stim_cfg.get("schedule_files", [])
     for b_idx, csv_file in enumerate(csv_files):
+        csv_file = os.path.join(base_dir, csv_file)
         if not os.path.exists(csv_file):
             raise FileNotFoundError(f"Schedule file not found: {csv_file}")
 
@@ -80,11 +82,9 @@ def build_experiment_timeline(stim_cfg):
                         "end": float(parts[4]),
                     })
 
-        # מיון לפי זמן התחלה — ולא הנחה על timestamps קבועים
         videos.sort(key=lambda v: v["start"])
         prev_start = None
         for vid in videos:
-            # מנוחה בין תתי-בלוקים: כשיש קפיצה של >10 שניות מהסרטון הקודם
             if prev_start is not None and (vid["start"] - prev_start) > 10.0 and subblock_rest > 0:
                 timeline.append({
                     "kind": "rest", "duration": subblock_rest,
@@ -126,10 +126,9 @@ def disk_writer_thread(q, out_path, fps, frame_size):
     מקבל פריימים מה-queue וכותב ישירות לדיסק — ה-RAM לא נצבר.
     שולח None כסימן לסיום.
     """
-    fourcc = cv2.VideoWriter_fourcc(*"FFV1")  # lossless, דורש OpenCV עם FFmpeg
+    fourcc = cv2.VideoWriter_fourcc(*"FFV1")
     writer = cv2.VideoWriter(out_path, fourcc, fps, frame_size)
     if not writer.isOpened():
-        # fallback ל-MJPG אם FFV1 לא זמין
         fourcc = cv2.VideoWriter_fourcc(*"MJPG")
         out_path = out_path.replace(".avi", "_mjpg.avi")
         writer = cv2.VideoWriter(out_path, fourcc, fps, frame_size)
@@ -148,7 +147,7 @@ def disk_writer_thread(q, out_path, fps, frame_size):
 
 
 # ──────────────────────────────────────────────
-# כלי עזר
+# כלי עזר ובקרת סנכרון
 # ──────────────────────────────────────────────
 def make_fixation_screen(width=1280, height=720):
     screen = np.full((height, width, 3), 128, dtype=np.uint8)
@@ -161,6 +160,8 @@ def make_fixation_screen(width=1280, height=720):
 
 
 def load_config(path):
+    if not os.path.exists(path) and path == "config.yaml" and os.path.exists("config.yml"):
+        path = "config.yml"
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
@@ -178,7 +179,10 @@ def connect_lsl(stream_type, stream_name="", timeout=10.0, label="LSL"):
                if stream_name else
                resolve_byprop("type", stream_type, timeout=timeout))
     if not streams:
-        raise RuntimeError(f"No {label} stream found (type='{stream_type}', name='{stream_name}')")
+        raise RuntimeError(
+            f"No {label} stream found (type='{stream_type}', name='{stream_name}'). "
+            f"Ensure the acquisition software is open and actively streaming."
+        )
     inlet = StreamInlet(streams[0])
     info = inlet.info()
     print(f"[LSL] {label}: name='{info.name()}', ch={info.channel_count()}, "
@@ -186,9 +190,37 @@ def connect_lsl(stream_type, stream_name="", timeout=10.0, label="LSL"):
     return inlet
 
 
+def audit_sync_quality(frame_ts, fnirs_ts, eeg_ts=None, target_fps=150.0):
+    print("\n--- Synchronization & Jitter Audit ---")
+    if len(frame_ts) < 2:
+        print("Not enough samples collected to compute timing statistics.")
+        return target_fps
+
+    frame_diffs = np.diff(frame_ts)
+    mean_fps = 1.0 / np.mean(frame_diffs)
+    jitter_ms = np.std(frame_diffs) * 1000.0
+    max_gap_ms = np.max(frame_diffs) * 1000.0
+    print(f"Camera FPS:        mean={mean_fps:.2f} Hz | jitter(std)={jitter_ms:.2f} ms | max_gap={max_gap_ms:.2f} ms")
+
+    if fnirs_ts is not None and len(fnirs_ts) > 0:
+        unique_fnirs_ts = np.unique(fnirs_ts)
+        fnirs_diffs = np.diff(unique_fnirs_ts)
+        mean_fnirs_hz = 1.0 / np.mean(fnirs_diffs) if len(fnirs_diffs) > 0 else 0.0
+        sync_lag_ms = (frame_ts - fnirs_ts) * 1000.0
+        print(f"fNIRS Stream Rate: mean={mean_fnirs_hz:.2f} Hz ({len(unique_fnirs_ts)} unique samples across {len(frame_ts)} frames)")
+        print(f"fNIRS Sync Lag:    mean={np.mean(sync_lag_ms):.2f} ms | max={np.max(sync_lag_ms):.2f} ms")
+
+    if eeg_ts is not None and len(eeg_ts) > 1:
+        eeg_diffs = np.diff(eeg_ts)
+        mean_eeg_hz = 1.0 / np.mean(eeg_diffs)
+        print(f"EEG Stream Rate:   mean={mean_eeg_hz:.2f} Hz ({len(eeg_ts)} total high-rate samples collected)")
+
+    return mean_fps
+
+
 def zscore_channels(arr):
     mean = np.mean(arr, axis=0, keepdims=True)
-    std  = np.std(arr,  axis=0, keepdims=True) + 1e-8
+    std = np.std(arr, axis=0, keepdims=True) + 1e-8
     return (arr - mean) / std
 
 
@@ -208,8 +240,8 @@ def prepare_training_windows(
     fnirs_proc = zscore_channels(fnirs_arr) if fnirs_zscore else fnirs_arr.copy()
 
     win_samples = max(1, int(round(window_sec * fnirs_srate)))
-    step        = max(1, int(round(win_samples * (1.0 - overlap_ratio))))
-    n           = len(fnirs_proc)
+    step = max(1, int(round(win_samples * (1.0 - overlap_ratio))))
+    n = len(fnirs_proc)
 
     if n < win_samples:
         print("[Windows] Not enough fNIRS samples for even one window.")
@@ -230,23 +262,21 @@ def prepare_training_windows(
         y_wins.append(int(np.bincount(labels_arr[start:end]).argmax()))
 
         if has_eeg:
-            # מוצאים את דגימות ה-EEG שתואמות לחלון fNIRS לפי timestamp
             t0 = fnirs_ts_arr[start]
             t1 = fnirs_ts_arr[min(end - 1, len(fnirs_ts_arr) - 1)]
             mask = (eeg_ts_arr >= t0) & (eeg_ts_arr <= t1)
-            seg  = eeg_proc[mask]
+            seg = eeg_proc[mask]
             if len(seg) >= eeg_win_len:
                 eeg_wins.append(seg[:eeg_win_len])
             elif len(seg) > 0:
-                # padding אם חסרות דגימות
                 pad = np.zeros((eeg_win_len - len(seg), eeg_proc.shape[1]), dtype=np.float32)
                 eeg_wins.append(np.vstack([seg, pad]))
             else:
                 eeg_wins.append(np.zeros((eeg_win_len, eeg_proc.shape[1]), dtype=np.float32))
 
     X_fnirs = np.array(fnirs_wins, dtype=np.float32)
-    X_eeg   = np.array(eeg_wins,   dtype=np.float32) if has_eeg and eeg_wins else None
-    y       = np.array(y_wins,     dtype=np.int64)
+    X_eeg = np.array(eeg_wins, dtype=np.float32) if has_eeg and eeg_wins else None
+    y = np.array(y_wins, dtype=np.int64)
 
     print(f"[Windows] fNIRS: {X_fnirs.shape}, EEG: {X_eeg.shape if X_eeg is not None else 'N/A'}, y: {y.shape}")
     return X_fnirs, X_eeg, y
@@ -256,61 +286,66 @@ def prepare_training_windows(
 # לופ ראשי
 # ──────────────────────────────────────────────
 def run(cfg_path):
-    cfg       = load_config(cfg_path)
-    exp_cfg   = cfg["experiment"]
-    cam_cfg   = cfg["camera"]
+    cfg = load_config(cfg_path)
+    exp_cfg = cfg["experiment"]
+    cam_cfg = cfg["camera"]
     fnirs_cfg = cfg["fnirs"]
-    eeg_cfg   = cfg["eeg"]
-    win_cfg   = cfg["windowing"]
-    stim_cfg  = cfg.get("stimuli", {})
+    eeg_cfg = cfg["eeg"]
+    win_cfg = cfg["windowing"]
+    stim_cfg = cfg.get("stimuli", {})
 
-    subject_id = exp_cfg.get("subject_id") or input("Subject ID: ").strip()
+    subject_id = str(exp_cfg.get("subject_id", "")).strip() or input("Subject ID: ").strip()
     session_dir = create_session_dir(exp_cfg["base_output_dir"], subject_id)
     print(f"[Session] {session_dir}")
 
-    yaml.safe_dump(cfg, open(os.path.join(session_dir, "session_config.yml"), "w"), sort_keys=False)
+    with open(os.path.join(session_dir, "session_config.yml"), "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False)
 
-    # LSL marker outlet לשליחה ל-Aurora
-    marker_info   = StreamInfo("Emotion_Markers", "Markers", 1, 0, "string", "emotion_exp_markers")
-    marker_outlet = StreamOutlet(marker_info)
+    # אופציונלי בלבד (כבוי כברירת מחדל) — הסנכרון מתבצע אוטומטית דרך local_clock()
+    marker_outlet = None
+    if fnirs_cfg.get("send_lsl_markers", False):
+        marker_info = StreamInfo("Emotion_Markers", "Markers", 1, 0, "string", "emotion_exp_markers")
+        marker_outlet = StreamOutlet(marker_info)
 
-    # חיבור לחיישנים
+    # 1. חיבור לזרמי LSL (fNIRS + EEG)
     fnirs_inlet = connect_lsl(fnirs_cfg["stream_type"], fnirs_cfg.get("stream_name", ""), label="fNIRS (Aurora)")
-    eeg_inlet   = (connect_lsl(eeg_cfg["stream_type"],  eeg_cfg.get("stream_name", ""),  label="Unicorn EEG")
-                   if eeg_cfg.get("enabled") else None)
+    eeg_inlet = (connect_lsl(eeg_cfg["stream_type"], eeg_cfg.get("stream_name", ""), label="Unicorn EEG")
+                 if eeg_cfg.get("enabled", False) else None)
 
-    # timeline ו-fixation
-    timeline    = build_experiment_timeline(stim_cfg) if stim_cfg.get("enabled") else []
-    fixation    = make_fixation_screen()
+    # 2. הכנת timeline ו-fixation
+    timeline = build_experiment_timeline(stim_cfg) if stim_cfg.get("enabled", False) else []
+    fixation = make_fixation_screen()
 
-    # מצלמת Basler — 150fps
-    target_fps  = float(cam_cfg.get("target_fps", 150.0))
-    resize_dim  = tuple(cam_cfg["resize_dim"]) if cam_cfg.get("resize_dim") else None
-    frame_size  = tuple(resize_dim) if resize_dim else (1280, 720)  # (width, height)
+    # 3. מצלמת Basler — 150fps
+    target_fps = float(cam_cfg.get("target_fps", 150.0))
+    resize_dim = tuple(cam_cfg["resize_dim"]) if cam_cfg.get("resize_dim") else None
+    frame_size = tuple(resize_dim) if resize_dim else (1280, 720)
 
     camera = pylon.InstantCamera(pylon.TlFactory.GetInstance().CreateFirstDevice())
     camera.Open()
     try:
         camera.AcquisitionFrameRateEnable.Value = True
         camera.AcquisitionFrameRate.Value = target_fps
+        print(f"[Camera] Hardware frame rate capped at {target_fps} FPS.")
     except Exception as e:
         print(f"[Camera] Warning: could not set FPS: {e}")
 
     converter = pylon.ImageFormatConverter()
-    converter.OutputPixelFormat    = pylon.PixelType_BGR8packed
+    converter.OutputPixelFormat = pylon.PixelType_BGR8packed
     converter.OutputBitAlignment.Value = pylon.OutputBitAlignment_MsbAligned
 
     # writer thread — כותב לדיסק ב-thread נפרד
-    video_path   = os.path.join(session_dir, "face_video.avi")
-    write_queue  = queue.Queue(maxsize=int(target_fps * 3))  # buffer של 3 שניות בלבד
-    writer_th    = threading.Thread(
+    video_path = os.path.join(session_dir, "face_video.avi")
+    write_queue = queue.Queue(maxsize=int(target_fps * 3))
+    writer_th = threading.Thread(
         target=disk_writer_thread,
         args=(write_queue, video_path, target_fps, frame_size),
         daemon=True,
     )
     writer_th.start()
 
-    input("\n>>> Verify Aurora Trigger Stream is GREEN, then press ENTER to start <<<\n")
+    active_modalities = "Video + fNIRS" + (" + Unicorn EEG" if eeg_inlet is not None else "")
+    input(f"\n>>> Press ENTER to start synchronized recording ({active_modalities}) <<<\n")
     camera.StartGrabbing(pylon.GrabStrategy_LatestImageOnly)
 
     stim_win = "Subject_Stimulus"
@@ -319,20 +354,20 @@ def run(cfg_path):
         if stim_cfg.get("fullscreen", True):
             cv2.setWindowProperty(stim_win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
-    # מאגרים קטנים — רק metadata, לא פריימים
-    aligned_fnirs, aligned_labels         = [], []
-    frame_timestamps, fnirs_timestamps    = [], []
-    eeg_samples_all, eeg_timestamps_all   = [], []
-    event_log                             = []
+    aligned_fnirs, aligned_labels = [], []
+    frame_timestamps, fnirs_timestamps = [], []
+    eeg_samples_all, eeg_timestamps_all = [], []
+    event_log = []
 
-    latest_fnirs_sample, latest_fnirs_ts  = None, None
-    event_idx        = -1
+    latest_fnirs_sample, latest_fnirs_ts = None, None
+    event_idx = -1
     event_start_clock = None
-    vid_cap          = None
-    vid_fps          = 30.0
+    vid_cap = None
+    vid_fps = 30.0
     current_emotion_id = EMOTION_LABELS["Rest"]
-    current_marker   = "IDLE"
-    frames_captured  = 0
+    current_marker = "IDLE"
+    frames_captured = 0
+    waiting_printed = False
 
     try:
         while camera.IsGrabbing():
@@ -343,10 +378,10 @@ def run(cfg_path):
                     break
                 latest_fnirs_sample, latest_fnirs_ts = s, ts
 
-            # 2. EEG — משיכת כל הדגימות החדשות (ללא תנאי על fNIRS)
+            # 2. EEG — משיכת דגימות חדשות (לאחר שזרם ה-fNIRS החל לפעול)
             if eeg_inlet is not None:
                 samples, timestamps = eeg_inlet.pull_chunk(timeout=0.0)
-                if timestamps:
+                if timestamps and latest_fnirs_sample is not None:
                     num_eeg_ch = eeg_cfg.get("num_eeg_channels", 8)
                     for s, t in zip(samples, timestamps):
                         eeg_samples_all.append(s[:num_eeg_ch])
@@ -355,6 +390,14 @@ def run(cfg_path):
             # 3. פריים ממצלמת Basler
             grabResult = camera.RetrieveResult(5000, pylon.TimeoutHandling_ThrowException)
             if not grabResult.GrabSucceeded():
+                grabResult.Release()
+                continue
+
+            # המתנה אוטומטית לדגימת fNIRS ראשונה מ-Aurora לפני תחילת הניסוי וההקלטה
+            if latest_fnirs_sample is None:
+                if not waiting_printed:
+                    print("[Sync] Waiting for first fNIRS sample from Aurora...")
+                    waiting_printed = True
                 grabResult.Release()
                 continue
 
@@ -369,18 +412,20 @@ def run(cfg_path):
                         vid_cap = None
                     event_idx += 1
                     if event_idx >= len(timeline):
-                        marker_outlet.push_sample(["EXPERIMENT_COMPLETE"])
+                        if marker_outlet is not None:
+                            marker_outlet.push_sample(["EXPERIMENT_COMPLETE"])
                         print("All stimulus blocks finished!")
                         grabResult.Release()
                         break
 
                     ev = timeline[event_idx]
-                    event_start_clock  = now
+                    event_start_clock = now
                     current_emotion_id = ev["emotion_id"]
-                    current_marker     = ev["marker"]
-                    marker_outlet.push_sample([current_marker])
+                    current_marker = ev["marker"]
+                    if marker_outlet is not None:
+                        marker_outlet.push_sample([current_marker])
                     event_log.append((now, current_marker, ev["emotion_name"], current_emotion_id))
-                    print(f"[{frames_captured} frames] → {current_marker} ({ev['emotion_name']})")
+                    print(f"[{frames_captured} frames] -> {current_marker} ({ev['emotion_name']})")
 
                     if ev["kind"] == "video":
                         vid_cap = cv2.VideoCapture(ev["video_path"])
@@ -391,29 +436,27 @@ def run(cfg_path):
                     cv2.imshow(stim_win, fixation)
                 elif ev["kind"] == "video" and vid_cap is not None:
                     target_vf = int((now - event_start_clock) * vid_fps)
-                    cur_vf    = int(vid_cap.get(cv2.CAP_PROP_POS_FRAMES))
+                    cur_vf = int(vid_cap.get(cv2.CAP_PROP_POS_FRAMES))
                     if target_vf > cur_vf:
                         vid_cap.set(cv2.CAP_PROP_POS_FRAMES, target_vf)
                     ret, vframe = vid_cap.read()
                     if ret:
                         cv2.imshow(stim_win, vframe)
 
-            # 5. עיבוד פריים מהמצלמה → queue → דיסק (לא RAM)
+            # 5. עיבוד פריים מהמצלמה -> queue -> דיסק (לא RAM)
             img = converter.Convert(grabResult).GetArray()
             if resize_dim is not None:
                 img = cv2.resize(img, resize_dim, interpolation=cv2.INTER_AREA)
 
             try:
-                write_queue.put_nowait(img)   # אם ה-queue מלא — מדלגים על פריים
+                write_queue.put_nowait(img)
             except queue.Full:
                 print(f"[Warning] Write queue full at frame {frames_captured} — frame dropped")
 
-            # שמירת metadata בלבד
-            if latest_fnirs_sample is not None:
-                aligned_fnirs.append(latest_fnirs_sample)
-                aligned_labels.append(current_emotion_id)
-                frame_timestamps.append(now)
-                fnirs_timestamps.append(latest_fnirs_ts)
+            aligned_fnirs.append(latest_fnirs_sample)
+            aligned_labels.append(current_emotion_id)
+            frame_timestamps.append(now)
+            fnirs_timestamps.append(latest_fnirs_ts)
 
             frames_captured += 1
             cv2.imshow("Operator Preview (Q/ESC = abort)", img)
@@ -424,26 +467,23 @@ def run(cfg_path):
             grabResult.Release()
 
     finally:
-        # עצירת מצלמה
         if vid_cap is not None:
             vid_cap.release()
         camera.StopGrabbing()
         camera.Close()
         cv2.destroyAllWindows()
 
-        # סיום thread הכתיבה
         write_queue.put(None)
         writer_th.join()
-        print(f"[Camera] {frames_captured} frames captured → {video_path}")
+        print(f"[Camera] {frames_captured} frames captured -> {video_path}")
 
-        # שמירת כל ה-metadata
-        X_fnirs      = np.array(aligned_fnirs,     dtype=np.float32)
-        y_aligned    = np.array(aligned_labels,    dtype=np.int64)
-        frame_ts_arr = np.array(frame_timestamps,  dtype=np.float64)
-        fnirs_ts_arr = np.array(fnirs_timestamps,  dtype=np.float64)
+        X_fnirs = np.array(aligned_fnirs, dtype=np.float32)
+        y_aligned = np.array(aligned_labels, dtype=np.int64)
+        frame_ts_arr = np.array(frame_timestamps, dtype=np.float64)
+        fnirs_ts_arr = np.array(fnirs_timestamps, dtype=np.float64)
 
-        np.save(os.path.join(session_dir, "X_fnirs_aligned.npy"),  X_fnirs)
-        np.save(os.path.join(session_dir, "y_aligned.npy"),        y_aligned)
+        np.save(os.path.join(session_dir, "X_fnirs_aligned.npy"), X_fnirs)
+        np.save(os.path.join(session_dir, "y_aligned.npy"), y_aligned)
         np.save(os.path.join(session_dir, "frame_timestamps.npy"), frame_ts_arr)
         np.save(os.path.join(session_dir, "fnirs_timestamps.npy"), fnirs_ts_arr)
 
@@ -452,16 +492,16 @@ def run(cfg_path):
             for row in event_log:
                 f.write(f"{row[0]:.6f},{row[1]},{row[2]},{row[3]}\n")
 
-        # EEG
         X_eeg_raw, eeg_ts_arr = None, None
         if eeg_inlet is not None and len(eeg_samples_all) > 0:
-            X_eeg_raw = np.array(eeg_samples_all,    dtype=np.float32)
+            X_eeg_raw = np.array(eeg_samples_all, dtype=np.float32)
             eeg_ts_arr = np.array(eeg_timestamps_all, dtype=np.float64)
-            np.save(os.path.join(session_dir, "X_eeg_raw.npy"),      X_eeg_raw)
+            np.save(os.path.join(session_dir, "X_eeg_raw.npy"), X_eeg_raw)
             np.save(os.path.join(session_dir, "eeg_timestamps.npy"), eeg_ts_arr)
             print(f"[EEG] {len(X_eeg_raw)} samples saved")
 
-        # חלונות אימון (fNIRS + EEG בלבד — וידאו נשמר כקובץ נפרד)
+        audit_sync_quality(frame_ts_arr, fnirs_ts_arr, eeg_ts_arr, target_fps=target_fps)
+
         if len(X_fnirs) > 0:
             fnirs_srate = fnirs_cfg.get("expected_srate", 10.17)
             X_fnirs_win, X_eeg_win, y_win = prepare_training_windows(
@@ -475,11 +515,11 @@ def run(cfg_path):
             )
             if X_fnirs_win is not None:
                 np.save(os.path.join(session_dir, "X_fnirs_windows.npy"), X_fnirs_win)
-                np.save(os.path.join(session_dir, "y_windows.npy"),        y_win)
+                np.save(os.path.join(session_dir, "y_windows.npy"), y_win)
                 if X_eeg_win is not None:
                     np.save(os.path.join(session_dir, "X_eeg_windows.npy"), X_eeg_win)
 
-        print(f"\n✓ Session complete. All data saved to:\n  {session_dir}")
+        print(f"\nSession complete. All data saved to:\n  {session_dir}")
         print("\nOutput files:")
         for f in sorted(os.listdir(session_dir)):
             size = os.path.getsize(os.path.join(session_dir, f))
