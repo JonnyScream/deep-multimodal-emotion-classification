@@ -1,6 +1,7 @@
 import argparse
 import os
 import cv2
+import numpy as np
 
 
 def convert_avi_to_mp4(avi_path):
@@ -37,6 +38,40 @@ def convert_avi_to_mp4(avi_path):
     out.release()
     print(f"[Done] Saved {count} frames to {mp4_path}\n")
 
+def convert_avi_to_npy(avi_path, out_npy_path=None):
+    if out_npy_path is None:
+        out_npy_path = os.path.join(os.path.dirname(avi_path), "X_video_aligned.npy")
+
+    cap = cv2.VideoCapture(avi_path)
+    if not cap.isOpened():
+        print(f"Could not open video: {avi_path}")
+        return
+
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    # יצירת קובץ npy על הדיסק מראש (מונע קריסת RAM)
+    mmap_arr = np.lib.format.open_memmap(
+        out_npy_path,
+        mode="w+",
+        dtype=np.uint8,
+        shape=(total_frames, height, width, 3),
+    )
+
+    idx = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret or idx >= total_frames:
+            break
+        # המרה מ-BGR (של OpenCV) ל-RGB סטנדרטי
+        mmap_arr[idx] = frame[..., ::-1]
+        idx += 1
+
+    mmap_arr.flush()
+    cap.release()
+    print(f"Saved {idx} frames to {out_npy_path} | shape={mmap_arr.shape}, dtype={mmap_arr.dtype}")
+
 
 def main():
     parser = argparse.ArgumentParser(description="Convert FFV1 AVI recordings to playable MP4")
@@ -54,7 +89,9 @@ def main():
         for root, _, files in os.walk(target):
             for f in files:
                 if f == "face_video.avi":
-                    convert_avi_to_mp4(os.path.join(root, f))
+                    file_path = os.path.join(root, f)
+                    convert_avi_to_mp4(file_path)
+                    convert_avi_to_npy(file_path)
     else:
         print(f"Path not found: {target}")
 
