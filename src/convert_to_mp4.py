@@ -23,7 +23,7 @@ def convert_avi_to_mp4(avi_path):
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     out = cv2.VideoWriter(mp4_path, fourcc, fps, (width, height))
 
-    print(f"[Converting] {avi_path} ({total_frames} frames @ {fps:.1f} FPS) -> {mp4_path}")
+    print(f"[Converting MP4] {avi_path} ({total_frames} frames @ {fps:.1f} FPS) -> {mp4_path}")
     count = 0
     while True:
         ret, frame = cap.read()
@@ -38,20 +38,26 @@ def convert_avi_to_mp4(avi_path):
     out.release()
     print(f"[Done] Saved {count} frames to {mp4_path}\n")
 
+
 def convert_avi_to_npy(avi_path, out_npy_path=None):
     if out_npy_path is None:
         out_npy_path = os.path.join(os.path.dirname(avi_path), "X_video_aligned.npy")
 
+    if os.path.exists(out_npy_path):
+        print(f"[Skip] Already exists: {out_npy_path}")
+        return
+
     cap = cv2.VideoCapture(avi_path)
     if not cap.isOpened():
-        print(f"Could not open video: {avi_path}")
+        print(f"[Error] Could not open video: {avi_path}")
         return
 
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-    # יצירת קובץ npy על הדיסק מראש (מונע קריסת RAM)
+    print(f"[Converting NPY] {avi_path} ({total_frames} frames) -> {out_npy_path}")
+    # Creates memory-mapped .npy directly on disk to prevent RAM exhaustion
     mmap_arr = np.lib.format.open_memmap(
         out_npy_path,
         mode="w+",
@@ -64,17 +70,22 @@ def convert_avi_to_npy(avi_path, out_npy_path=None):
         ret, frame = cap.read()
         if not ret or idx >= total_frames:
             break
-        # המרה מ-BGR (של OpenCV) ל-RGB סטנדרטי
+        # Convert BGR (OpenCV) to standard RGB
         mmap_arr[idx] = frame[..., ::-1]
         idx += 1
 
     mmap_arr.flush()
     cap.release()
-    print(f"Saved {idx} frames to {out_npy_path} | shape={mmap_arr.shape}, dtype={mmap_arr.dtype}")
+    print(f"[Done] Saved {idx} frames to {out_npy_path} | shape={mmap_arr.shape}, dtype={mmap_arr.dtype}\n")
+
+
+def process_video(file_path):
+    convert_avi_to_mp4(file_path)
+    convert_avi_to_npy(file_path)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Convert FFV1 AVI recordings to playable MP4")
+    parser = argparse.ArgumentParser(description="Convert FFV1 AVI recordings to playable MP4 and RGB NPY")
     parser.add_argument(
         "--path",
         default="../../fNIRS_Basler_recordings/recordings",
@@ -84,14 +95,12 @@ def main():
 
     target = args.path
     if os.path.isfile(target):
-        convert_avi_to_mp4(target)
+        process_video(target)
     elif os.path.isdir(target):
         for root, _, files in os.walk(target):
             for f in files:
                 if f == "face_video.avi":
-                    file_path = os.path.join(root, f)
-                    convert_avi_to_mp4(file_path)
-                    convert_avi_to_npy(file_path)
+                    process_video(os.path.join(root, f))
     else:
         print(f"Path not found: {target}")
 

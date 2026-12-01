@@ -1,7 +1,6 @@
 import os
 import argparse
 import numpy as np
-import cv2
 import matplotlib.pyplot as plt
 
 
@@ -54,6 +53,7 @@ def plot_fnirs_signals(frame_ts, fnirs_data, output_dir, max_channels=8):
     """Plots Z-score normalized fNIRS channels over time."""
     t_rel = frame_ts - frame_ts[0]
     n_total_ch = fnirs_data.shape[1]
+    
     # Skip channel 0 if it's a sample counter from Aurora, plot active signal channels
     start_ch = 1 if n_total_ch > 8 else 0
     end_ch = min(n_total_ch, start_ch + max_channels)
@@ -138,11 +138,10 @@ def plot_multimodal_dashboard(video_data, frame_ts, fnirs_data, eeg_data, eeg_ts
     fig = plt.figure(figsize=(14, 3.2 * n_rows))
     gs = fig.add_gridspec(n_rows, 5, height_ratios=[1.2] + [1.0] * (n_rows - 1))
 
-    # Top Row: 5 Sample Video Frames
+    # Top Row: 5 Sample Video Frames (X_video_aligned.npy is already stored in RGB)
     for col, idx in enumerate(sample_indices):
         ax_img = fig.add_subplot(gs[0, col])
-        rgb_frame = cv2.cvtColor(video_data[idx], cv2.COLOR_BGR2RGB)
-        ax_img.imshow(rgb_frame)
+        ax_img.imshow(video_data[idx])
         ax_img.set_title(f"t = {t_rel[idx]:.1f}s (Frame {idx})", fontsize=9)
         ax_img.axis("off")
 
@@ -216,12 +215,18 @@ if __name__ == "__main__":
             "python visualize_session.py --session_dir <path_to_folder>"
         )
 
+    video_npy_path = os.path.join(session_dir, "X_video_aligned.npy")
+    if not os.path.exists(video_npy_path):
+        raise FileNotFoundError(
+            f"Missing {video_npy_path}. Run convert_to_mp4.py first to generate X_video_aligned.npy."
+        )
+
     print(f"Loading data from: {session_dir}")
     output_dir = os.path.join(session_dir, "outputs")
     os.makedirs(output_dir, exist_ok=True)
 
-    # Load core aligned modalities
-    video_data = np.load(os.path.join(session_dir, "X_video_aligned.npy"))
+    # Load core aligned modalities using mmap_mode="r" for video to save RAM
+    video_data = np.load(video_npy_path, mmap_mode="r")
     fnirs_data = np.load(os.path.join(session_dir, "X_fnirs_aligned.npy"))
     frame_ts = np.load(os.path.join(session_dir, "frame_timestamps.npy"))
     fnirs_ts = np.load(os.path.join(session_dir, "fnirs_timestamps.npy"))

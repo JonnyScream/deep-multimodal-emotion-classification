@@ -1,15 +1,29 @@
 # Multimodal Synchronized Recorder (fNIRS + EEG + Basler 150fps)
 
-A synchronized recording system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled video stimulus presentation.
+A synchronized recording, post-processing, and quality-control visualization system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled video stimulus presentation.
 
 ---
 
-## Prerequisites (Hardware & External Software)
+## Prerequisites & Software Installation
 
-Before running the script, ensure the following software packages are installed and configured:
-1. **Basler Pylon Camera Software Suite:** Download from the Basler website (required for USB3/GigE camera drivers and `pypylon` communication).
-2. **NIRx Aurora:** fNIRS acquisition software (enable outbound LSL streaming of type `NIRS`; inbound LSL trigger configuration is **not** required).
-3. **Unicorn Suite + UnicornLSL:** EEG streaming software for the g.tec Unicorn Hybrid Black headset (enable outbound LSL streaming of type `EEG`).
+### 1. NIRx Aurora (fNIRS Acquisition Software)
+* **Required Version:** `Aurora_Install_2025.2.6`
+* **Download & Install:**
+  1. The `.exe` installer (`Aurora_Install_2025.2.6.exe`) can be downloaded at the following link: **[Download Aurora_Install_2025.2.6.exe](INSERT_LINK_HERE)**
+  2. Run `Aurora_Install_2025.2.6.exe` as Administrator and follow the setup wizard.
+  3. Enable outbound LSL streaming of type `NIRS` (inbound LSL trigger configuration is **not** required).
+
+### 2. Basler pylon Camera Software Suite
+* **Required Version:** `Basler_pylon_26.10.1_Online`
+* **Download & Install:**
+  1. The online `.exe` installer (`Basler_pylon_26.10.1_Online.exe`) can be downloaded at the following link: **[Download Basler_pylon_26.10.1_Online.exe](INSERT_LINK_HERE)**
+  2. Run the installer and ensure USB3/GigE camera drivers are installed for `pypylon` communication.
+
+### 3. g.tec Unicorn Suite (EEG Acquisition & LSL Streaming)
+* **Required Version:** `Unicorn Suite 1.24.00 BETA 2621` *(required only if recording Unicorn EEG)*
+* **Download & Install:**
+  1. The installer (`Unicorn Suite 1.24.00 BETA 2621`) can be downloaded at the following link: **[Download Unicorn Suite 1.24.00 BETA 2621](INSERT_LINK_HERE)**
+  2. Install **Unicorn Recorder** and pair the **Unicorn Hybrid Black** headset via Bluetooth.
 
 ---
 
@@ -33,63 +47,53 @@ Before running the script, ensure the following software packages are installed 
 Ensure your working directory matches the layout and paths defined in `config.yaml`:
 ```text
 project_dir/
-├── src/                         # Code folder 
-    ├── multimodal_recorder.py   # Main synchronized recording script
-    ├── visualize_session.py     # Generates diagnostic PNG plots
-    ├── config.yaml              # Experiment and hardware configuration
-    
+├── src/                         # Code folder
+│   ├── multimodal_recorder.py   # Main synchronized recording script
+│   ├── convert_to_mp4.py        # Converts face_video.avi -> MP4 preview & RGB X_video_aligned.npy
+│   ├── visualize_session.py     # Generates diagnostic PNG plots (requires convert_to_mp4.py first)
+│   └── config.yaml              # Experiment and hardware configuration
 ├── Experiments/                 # Base folder defined in video_base_dir
-    ├── Speckle_1.csv            # Stimulus schedule files
-    ├── ...
-    ├── Speckle_6.csv
-    └── <stimulus_videos>/       # Video files referenced inside the CSV schedules
+│   ├── Speckle_1.csv            # Stimulus schedule files
+│   ├── ...
+│   ├── Speckle_6.csv
+│   └── <stimulus_videos>/       # Video files referenced inside the CSV schedules
 └── environment.yml              # Conda dependencies file
 ```
 
 ---
 
-## Pre-Experiment Preparation
-## Step-by-Step User Guide
+## Step-by-Step Pre-Experiment Preparation
 
 ### Step 1: Prepare & Focus the Basler Camera
-1. Connect the Basler camera to your computer.
+1. Connect the Basler camera to your computer via USB3/GigE.
 2. *(Recommended)* Open **Basler Pylon Viewer** briefly to verify lens focus and exposure/aperture on the participant's face.
 3. **Close Basler Pylon Viewer completely** before running the Python script (only one application can access the camera stream at a time).
 
 ### Step 2: Configure & Start NIRx Aurora (fNIRS)
-1. Power on the **NIRSport 2** device and launch **NIRx Aurora**.
+1. Power on the **NIRSport 2** device and launch **NIRx Aurora** (`v2025.2.6`).
 2. Select your montage/configuration (e.g., `Standard_Prefrontal_8x8`) and connect to the device.
-   * *Note:* Aurora broadcasts LSL automatically under `Data out stream name: Aurora` (`type='NIRS'`). No manual LSL checkbox is needed in modern Aurora versions.
+   * *Note:* Aurora broadcasts LSL automatically under `Data out stream name: Aurora` (`type='NIRS'`). No manual LSL checkbox or green trigger light is needed.
 3. Place the cap on the participant and click **Optimize** (Signal Optimization) until channels turn **green**.
 4. Click **Start** (or **Preview** / **Record** if you also want a `.snirf` backup) so live fNIRS signals are actively streaming on the Aurora screen.
 
 ### Step 3: Configure & Start Unicorn Recorder (EEG)
 1. Power on the **Unicorn** unit and connect it via Bluetooth.
-2. Open **Unicorn Recorder**:
+2. Open **Unicorn Recorder** (`Unicorn Suite 1.24.00 BETA 2621`):
    * In the **`Device`** tab, leave all eight `Digital Out 0–7` switches set to **`OFF`** (these are hardware TTL trigger outputs, not EEG channels).
    * In the **`Network`** tab, enable **`Processed Data LSL Output`** (and ensure the **50 Hz Notch filter** is enabled in signal processing settings to prevent power-line hum).
 3. Click the **Play** button (top-left triangle) or open the **`Acquisition`** tab and verify that all 8 EEG channels (`Fz, C3, Cz, C4, Pz, PO7, Oz, PO8`) are streaming cleanly.
 
-### Step 4: Review `config.yml`
-   * Verify `video_base_dir` points to `./Experiments` (or your stimulus folder).
-   * Optionally set `subject_id` in advance, or leave it blank (`""`) to enter it interactively at runtime.
-
-
-This saves four PNG reports inside `<session_dir>/outputs/`:
-* `01_sync_and_jitter.png` — Camera FPS stability and fNIRS sample age/lag.
-* `02_fnirs_signals.png` — Z-score normalized fNIRS channels over time.
-* `03_eeg_signals_and_psd.png` — All 8 Unicorn EEG channels and Power Spectral Density (PSD) to verify Alpha band (`8–12 Hz`) and `50 Hz` line-noise filtering.
-* `04_multimodal_dashboard.png` — Unified timeline aligning 5 sampled video frames with fNIRS and EEG activity.
-
-*(Note: Synchronization is handled automatically via LSL timestamps once the first `NIRS` sample arrives—no green trigger indicator in Aurora is needed).*
-
+### Step 4: Review `config.yaml`
+* Verify `video_base_dir` points to `./Experiments` (or `../Experiments` when running from inside `src/`).
+* Optionally set `subject_id` in advance, or leave it blank (`""`) to enter it interactively at runtime.
 
 ---
 
 ## Running a Recording Session
 
-1. Run the recorder script inside the Conda environment:
+1. Navigate to `src/` inside the Conda environment and run the recorder script:
    ```bash
+   cd src
    python multimodal_recorder.py --config config.yaml
    ```
 2. Enter the **Subject ID** when prompted (if not set in `config.yaml`).
@@ -100,30 +104,60 @@ This saves four PNG reports inside `<session_dir>/outputs/`:
    ```
    Press **ENTER**. The script will automatically wait for the first live fNIRS sample from Aurora before starting the stimulus timeline and recording data.
 5. **Manual Abort:** Press `Q` or `ESC` while focused on the `Operator Preview` window to safely stop the recording and save all data collected up to that point.
-6. Run the visualization script to generate diagnostic plots inside `<session_dir>/outputs/`:
+
+---
+
+## Post-Processing & Visualization (Required Execution Order)
+
+Because `multimodal_recorder.py` streams raw video directly to disk (`face_video.avi` in lossless FFV1 format) to avoid exhausting RAM at 150 FPS, you **must run `convert_to_mp4.py` before running `visualize_session.py`**:
+
+### Step 1: Convert `face_video.avi` to MP4 & `X_video_aligned.npy`
+Run `convert_to_mp4.py` from `src/` (works on either a single `.avi` file or an entire recordings root folder):
 ```bash
-python visualize_session.py
+# Convert all sessions under the default recordings directory:
+python convert_to_mp4.py
+
+# Or convert a single session video file:
+python convert_to_mp4.py --path "../../fNIRS_Basler_recordings/recordings/<session_folder>/face_video.avi"
 ```
-*(Or specify an older recording folder via `python visualize_session.py --session_dir <path_to_session>`.)*
+This creates two files inside the session directory without modifying `face_video.avi`:
+* `face_video_preview.mp4` — Standard MP4 video playable in Windows Media Player.
+* `X_video_aligned.npy` — Memory-mapped RGB `uint8` tensor `(N, H, W, 3)` required by `visualize_session.py` and PyTorch training.
+
+### Step 2: Generate Diagnostic Plots (`visualize_session.py`)
+Once `X_video_aligned.npy` has been generated, run:
+```bash
+# Auto-select the latest recorded session:
+python visualize_session.py
+
+# Or specify a specific session folder:
+python visualize_session.py --session_dir "../../fNIRS_Basler_recordings/recordings/<session_folder>"
+```
+This saves four PNG diagnostic plots inside `<session_dir>/outputs/`:
+* `01_sync_and_jitter.png` — Camera FPS stability and fNIRS sample age/lag.
+* `02_fnirs_signals.png` — Z-score normalized fNIRS channels over time.
+* `03_eeg_signals_and_psd.png` — All 8 Unicorn EEG channels and Power Spectral Density (PSD) to verify Alpha band (`8–12 Hz`) and `50 Hz` line-noise filtering.
+* `04_multimodal_dashboard.png` — Unified timeline aligning 5 sampled RGB video frames with fNIRS and EEG activity.
 
 ---
 
 ## Output Files
 
-At the end of each session, a timestamped folder (`<subject_id>_<YYYYMMDD_HHMMSS>`) is created under `base_output_dir` containing:
+At the end of the pipeline, `<base_output_dir>/<subject_id>_<YYYYMMDD_HHMMSS>/` contains:
 
-| File Name | Description |
-| :--- | :--- |
-| `face_video.avi` | Full 150fps facial video streamed directly to disk (FFV1 lossless / MJPG fallback). |
-| `event_markers.csv` | Timestamped log of all stimulus blocks, rest periods, LSL clocks, and emotion labels. |
-| `X_fnirs_aligned.npy` | fNIRS samples aligned to each captured camera frame. |
-| `y_aligned.npy` | Frame-level emotion labels (`0=Rest`, `1=Positive`, `2=Neutral`, `3=Disgust`). |
-| `frame_timestamps.npy` | LSL clock timestamps for every captured camera frame. |
-| `fnirs_timestamps.npy` | LSL clock timestamps for the aligned fNIRS samples. |
-| `X_eeg_raw.npy` | Raw high-rate EEG samples (8 channels at 250Hz) + `eeg_timestamps.npy`. |
-| `X_fnirs_windows.npy` | Z-score normalized fNIRS training windows formatted for PyTorch. |
-| `X_eeg_windows.npy` | Time-aligned, Z-score normalized EEG training windows. |
-| `y_windows.npy` | Majority-vote emotion labels for each training window. |
-| `session_config.yml` | Exact snapshot of the YAML configuration used during the session. |
-
-*(A **Synchronization & Jitter Audit** report is also printed to the console at the end of every recording to verify camera FPS stability, fNIRS sync lag, and EEG sampling rates.)*
+| File Name | Generated By | Description |
+| :--- | :--- | :--- |
+| `face_video.avi` | `multimodal_recorder.py` | Full 150fps facial video streamed directly to disk (FFV1 lossless / MJPG fallback). |
+| `face_video_preview.mp4` | `convert_to_mp4.py` | Playable MP4 copy for quick visual inspection in Windows Media Player. |
+| `X_video_aligned.npy` | `convert_to_mp4.py` | RGB `uint8` video array `(N, H, W, 3)` aligned 1-to-1 with fNIRS samples. |
+| `event_markers.csv` | `multimodal_recorder.py` | Timestamped log of all stimulus blocks, rest periods, LSL clocks, and emotion labels. |
+| `X_fnirs_aligned.npy` | `multimodal_recorder.py` | fNIRS samples aligned to each captured camera frame. |
+| `y_aligned.npy` | `multimodal_recorder.py` | Frame-level emotion labels (`0=Rest`, `1=Positive`, `2=Neutral`, `3=Disgust`). |
+| `frame_timestamps.npy` | `multimodal_recorder.py` | LSL clock timestamps for every captured camera frame. |
+| `fnirs_timestamps.npy` | `multimodal_recorder.py` | LSL clock timestamps for the aligned fNIRS samples. |
+| `X_eeg_raw.npy` | `multimodal_recorder.py` | Raw high-rate EEG samples (8 channels at 250Hz) + `eeg_timestamps.npy`. |
+| `X_fnirs_windows.npy` | `multimodal_recorder.py` | Z-score normalized fNIRS training windows formatted for PyTorch. |
+| `X_eeg_windows.npy` | `multimodal_recorder.py` | Time-aligned, Z-score normalized EEG training windows. |
+| `y_windows.npy` | `multimodal_recorder.py` | Majority-vote emotion labels for each training window. |
+| `session_config.yml` | `multimodal_recorder.py` | Exact snapshot of the YAML configuration used during the session. |
+| `outputs/*.png` | `visualize_session.py` | Diagnostic synchronization, fNIRS, EEG PSD, and multimodal dashboard plots. |
