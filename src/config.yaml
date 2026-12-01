@@ -1,0 +1,44 @@
+# Configuration — Multimodal Recorder (NIRx fNIRS + Unicorn EEG + Basler 150fps)
+
+experiment:
+  subject_id: ""
+  base_output_dir: "../../fNIRS_Basler_recordings/recordings"
+  framework: "pytorch"
+
+camera:
+  target_fps: 150.0          # שונה מ-300 → 150fps (פשרה rPPG + micro-expressions)
+  resize_dim: [224, 224]     # ~7GB לניסוי 10 דק' — בטוח ל-SSD
+
+fnirs:
+  enabled: true
+  stream_type: "NIRS"
+  stream_name: ""
+  expected_srate: 10.17
+  zscore_normalize: true
+
+eeg:
+  enabled: true
+  stream_type: "EEG"
+  stream_name: ""
+  expected_srate: 250.0
+  num_eeg_channels: 8
+  zscore_normalize: true
+
+windowing:
+  window_seconds: 2.0
+  overlap_ratio: 0.5
+
+stimuli:
+  enabled: true
+  schedule_files:
+    - "Speckle_1.csv"
+    - "Speckle_2.csv"
+    - "Speckle_3.csv"
+    - "Speckle_4.csv"
+    - "Speckle_5.csv"
+    - "Speckle_6.csv"       # נוסף — היה חסר בגרסה המקורית
+  video_base_dir: "."
+  initial_baseline_sec: 30.0
+  inter_subblock_rest_sec: 12.0   # מנוחה בין תתי-בלוקים לטובת HRF של fNIRS
+  inter_block_rest_sec: 15.0
+  fullscreen: true
