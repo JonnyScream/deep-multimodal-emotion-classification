@@ -33,14 +33,15 @@ Before running the script, ensure the following software packages are installed 
 Ensure your working directory matches the layout and paths defined in `config.yaml`:
 ```text
 project_dir/
-├── multimodal_recorder.py   # Main synchronized recording script
-├── config.yaml              # Experiment and hardware configuration
-├── environment.yml          # Conda dependencies file
-└── Experiments/             # Base folder defined in video_base_dir
-    ├── Speckle_1.csv        # Stimulus schedule files
+├── src/                         # Code folder 
+    ├── multimodal_recorder.py   # Main synchronized recording script
+    ├── config.yaml              # Experiment and hardware configuration
+├── Experiments/                 # Base folder defined in video_base_dir
+    ├── Speckle_1.csv            # Stimulus schedule files
     ├── ...
     ├── Speckle_6.csv
-    └── <stimulus_videos>/   # Video files referenced inside the CSV schedules
+    └── <stimulus_videos>/       # Video files referenced inside the CSV schedules
+└── environment.yml              # Conda dependencies file
 ```
 
 ---
