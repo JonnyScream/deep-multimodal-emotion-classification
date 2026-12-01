@@ -35,7 +35,9 @@ Ensure your working directory matches the layout and paths defined in `config.ya
 project_dir/
 ├── src/                         # Code folder 
     ├── multimodal_recorder.py   # Main synchronized recording script
+    ├── visualize_session.py     # Generates diagnostic PNG plots
     ├── config.yaml              # Experiment and hardware configuration
+    
 ├── Experiments/                 # Base folder defined in video_base_dir
     ├── Speckle_1.csv            # Stimulus schedule files
     ├── ...
@@ -47,14 +49,40 @@ project_dir/
 ---
 
 ## Pre-Experiment Preparation
+## Step-by-Step User Guide
 
-1. **Hardware:** Connect the Basler camera, NIRx fNIRS system, and Unicorn EEG transmitter.
-2. **LSL Streams:**
-   * Launch **UnicornLSL** and verify that the `EEG` stream is actively broadcasting.
-   * Launch **Aurora**, perform signal calibration, and start streaming the `NIRS` LSL output. *(Note: Synchronization is handled automatically via LSL timestamps once the first `NIRS` sample arrives—no green trigger indicator in Aurora is needed).*
-3. **Configuration (`config.yaml`):**
+### Step 1: Prepare & Focus the Basler Camera
+1. Connect the Basler camera to your computer.
+2. *(Recommended)* Open **Basler Pylon Viewer** briefly to verify lens focus and exposure/aperture on the participant's face.
+3. **Close Basler Pylon Viewer completely** before running the Python script (only one application can access the camera stream at a time).
+
+### Step 2: Configure & Start NIRx Aurora (fNIRS)
+1. Power on the **NIRSport 2** device and launch **NIRx Aurora**.
+2. Select your montage/configuration (e.g., `Standard_Prefrontal_8x8`) and connect to the device.
+   * *Note:* Aurora broadcasts LSL automatically under `Data out stream name: Aurora` (`type='NIRS'`). No manual LSL checkbox is needed in modern Aurora versions.
+3. Place the cap on the participant and click **Optimize** (Signal Optimization) until channels turn **green**.
+4. Click **Start** (or **Preview** / **Record** if you also want a `.snirf` backup) so live fNIRS signals are actively streaming on the Aurora screen.
+
+### Step 3: Configure & Start Unicorn Recorder (EEG)
+1. Power on the **Unicorn** unit and connect it via Bluetooth.
+2. Open **Unicorn Recorder**:
+   * In the **`Device`** tab, leave all eight `Digital Out 0–7` switches set to **`OFF`** (these are hardware TTL trigger outputs, not EEG channels).
+   * In the **`Network`** tab, enable **`Processed Data LSL Output`** (and ensure the **50 Hz Notch filter** is enabled in signal processing settings to prevent power-line hum).
+3. Click the **Play** button (top-left triangle) or open the **`Acquisition`** tab and verify that all 8 EEG channels (`Fz, C3, Cz, C4, Pz, PO7, Oz, PO8`) are streaming cleanly.
+
+### Step 4: Review `config.yml`
    * Verify `video_base_dir` points to `./Experiments` (or your stimulus folder).
    * Optionally set `subject_id` in advance, or leave it blank (`""`) to enter it interactively at runtime.
+
+
+This saves four PNG reports inside `<session_dir>/outputs/`:
+* `01_sync_and_jitter.png` — Camera FPS stability and fNIRS sample age/lag.
+* `02_fnirs_signals.png` — Z-score normalized fNIRS channels over time.
+* `03_eeg_signals_and_psd.png` — All 8 Unicorn EEG channels and Power Spectral Density (PSD) to verify Alpha band (`8–12 Hz`) and `50 Hz` line-noise filtering.
+* `04_multimodal_dashboard.png` — Unified timeline aligning 5 sampled video frames with fNIRS and EEG activity.
+
+*(Note: Synchronization is handled automatically via LSL timestamps once the first `NIRS` sample arrives—no green trigger indicator in Aurora is needed).*
+
 
 ---
 
@@ -72,6 +100,11 @@ project_dir/
    ```
    Press **ENTER**. The script will automatically wait for the first live fNIRS sample from Aurora before starting the stimulus timeline and recording data.
 5. **Manual Abort:** Press `Q` or `ESC` while focused on the `Operator Preview` window to safely stop the recording and save all data collected up to that point.
+6. Run the visualization script to generate diagnostic plots inside `<session_dir>/outputs/`:
+```bash
+python visualize_session.py
+```
+*(Or specify an older recording folder via `python visualize_session.py --session_dir <path_to_session>`.)*
 
 ---
 
