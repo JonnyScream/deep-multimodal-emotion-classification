@@ -9,20 +9,20 @@ A synchronized recording, post-processing, and quality-control visualization sys
 ### 1. NIRx Aurora (fNIRS Acquisition Software)
 * **Required Version:** `Aurora_Install_2025.2.6`
 * **Download & Install:**
-  1. The `.exe` installer (`Aurora_Install_2025.2.6.exe`) can be downloaded at the following link: **[Download Aurora_Install_2025.2.6.exe](INSERT_LINK_HERE)**
+  1. The `.exe` installer (`Aurora_Install_2025.2.6.exe`) can be downloaded at the following link: **[Download Aurora_Install_2025.2.6.exe](https://drive.google.com/file/d/1zoEsckky_Y4tLXFjO6es9Ej1V_vVKtpC/view?usp=drive_link)**
   2. Run `Aurora_Install_2025.2.6.exe` as Administrator and follow the setup wizard.
   3. Enable outbound LSL streaming of type `NIRS` (inbound LSL trigger configuration is **not** required).
 
 ### 2. Basler pylon Camera Software Suite
 * **Required Version:** `Basler_pylon_26.10.1_Online`
 * **Download & Install:**
-  1. The online `.exe` installer (`Basler_pylon_26.10.1_Online.exe`) can be downloaded at the following link: **[Download Basler_pylon_26.10.1_Online.exe](INSERT_LINK_HERE)**
+  1. The online `.exe` installer (`Basler_pylon_26.10.1_Online.exe`) can be downloaded at the following link: **[Download Basler_pylon_26.10.1_Online.exe](https://drive.google.com/file/d/1wVwTSgeEtNGgsSFNTvchf2eAYmjLZkcz/view?usp=drive_link)**
   2. Run the installer and ensure USB3/GigE camera drivers are installed for `pypylon` communication.
 
 ### 3. g.tec Unicorn Suite (EEG Acquisition & LSL Streaming)
 * **Required Version:** `Unicorn Suite 1.24.00 BETA 2621` *(required only if recording Unicorn EEG)*
 * **Download & Install:**
-  1. The installer (`Unicorn Suite 1.24.00 BETA 2621`) can be downloaded at the following link: **[Download Unicorn Suite 1.24.00 BETA 2621](INSERT_LINK_HERE)**
+  1. The installer (`Unicorn Suite 1.24.00 BETA 2621`) can be downloaded at the following link: **[Download Unicorn Suite 1.24.00 BETA 2621](https://drive.google.com/drive/folders/19NvklmQSqTz8awjzwJdx6WWqz4HvPoOm?usp=drive_link)**
   2. Install **Unicorn Recorder** and pair the **Unicorn Hybrid Black** headset via Bluetooth.
 
 ---
