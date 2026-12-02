@@ -43,12 +43,24 @@ def classify_video_emotion(video_rel_path):
     return "Neutral", EMOTION_LABELS["Neutral"]
 
 
+def resolve_experiments_dir(base_dir):
+    if os.path.isdir(base_dir):
+        return base_dir
+    alt_dir = os.path.normpath(os.path.join("..", base_dir))
+    if os.path.isdir(alt_dir):
+        return alt_dir
+    raise FileNotFoundError(
+        f"Experiments base directory not found at '{base_dir}' or '{alt_dir}'. "
+        "Please run from the project root directory or verify 'video_base_dir' in config.yaml."
+    )
+
+
 # ──────────────────────────────────────────────
 # בניית timeline מה-CSV
 # ──────────────────────────────────────────────
 def build_experiment_timeline(stim_cfg):
     timeline = []
-    base_dir = stim_cfg.get("video_base_dir", "./Experiments")
+    base_dir = resolve_experiments_dir(stim_cfg.get("video_base_dir", "./Experiments"))
     baseline_sec = float(stim_cfg.get("initial_baseline_sec", 30.0))
     subblock_rest = float(stim_cfg.get("inter_subblock_rest_sec", 12.0))
     block_rest = float(stim_cfg.get("inter_block_rest_sec", 15.0))
@@ -62,13 +74,13 @@ def build_experiment_timeline(stim_cfg):
 
     csv_files = stim_cfg.get("schedule_files", [])
     for b_idx, csv_file in enumerate(csv_files):
-        csv_file = os.path.join(base_dir, csv_file)
-        if not os.path.exists(csv_file):
-            raise FileNotFoundError(f"Schedule file not found: {csv_file}")
+        csv_path = os.path.join(base_dir, csv_file)
+        if not os.path.exists(csv_path):
+            raise FileNotFoundError(f"Schedule file not found: {csv_path}")
 
         block_code = f"B{b_idx + 1}"
         videos = []
-        with open(csv_file, "r", encoding="utf-8") as f:
+        with open(csv_path, "r", encoding="utf-8") as f:
             for line in f:
                 parts = [p.strip() for p in line.strip().split(",")]
                 if not parts:
@@ -84,19 +96,34 @@ def build_experiment_timeline(stim_cfg):
 
         videos.sort(key=lambda v: v["start"])
         prev_start = None
-        for vid in videos:
-            if prev_start is not None and (vid["start"] - prev_start) > 10.0 and subblock_rest > 0:
+        prev_emo_name = None
+        for idx_in_block, vid in enumerate(videos):
+            emo_name, emo_id = classify_video_emotion(vid["rel_path"])
+
+            # מנוחת תת-בלוק (12 שניות) בין שלשות רגשות או כשיש פער זמן >10 שניות
+            is_time_gap = prev_start is not None and (vid["start"] - prev_start) > 10.0
+            is_emotion_triplet_change = (
+                idx_in_block > 0 and idx_in_block % 3 == 0 and prev_emo_name is not None and emo_name != prev_emo_name
+            )
+            if (is_time_gap or is_emotion_triplet_change) and subblock_rest > 0:
                 timeline.append({
                     "kind": "rest", "duration": subblock_rest,
-                    "marker": f"SUBBLOCK_REST_{block_code}_{int(vid['start'])}",
+                    "marker": f"SUBBLOCK_REST_{block_code}_{idx_in_block}",
                     "emotion_name": "Rest", "emotion_id": EMOTION_LABELS["Rest"],
                 })
-            prev_start = vid["start"]
 
-            emo_name, emo_id = classify_video_emotion(vid["rel_path"])
+            prev_start = vid["start"]
+            prev_emo_name = emo_name
+
             full_path = os.path.normpath(
                 os.path.join(base_dir, vid["rel_path"].replace("\\", "/"))
             )
+            if not os.path.exists(full_path):
+                raise FileNotFoundError(
+                    f"Stimulus video not found: {full_path}. "
+                    f"Make sure 'Finalvid.zip' is extracted into '{os.path.join(base_dir, 'Finalvid')}'."
+                )
+
             vid_name = os.path.splitext(os.path.basename(full_path))[0]
             timeline.append({
                 "kind": "video",
@@ -160,8 +187,16 @@ def make_fixation_screen(width=1280, height=720):
 
 
 def load_config(path):
-    if not os.path.exists(path) and path == "config.yaml" and os.path.exists("config.yml"):
-        path = "config.yml"
+    if not os.path.exists(path):
+        for candidate in [
+            "config.yaml",
+            "config.yml",
+            os.path.join("src", "config.yaml"),
+            os.path.join("src", "config.yml"),
+        ]:
+            if os.path.exists(candidate):
+                path = candidate
+                break
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
@@ -314,6 +349,9 @@ def run(cfg_path):
 
     # 2. הכנת timeline ו-fixation
     timeline = build_experiment_timeline(stim_cfg) if stim_cfg.get("enabled", False) else []
+    if timeline:
+        total_dur = sum(ev["duration"] for ev in timeline)
+        print(f"[Timeline] Loaded {len(timeline)} events (total duration: {total_dur / 60.0:.1f} min)")
     fixation = make_fixation_screen()
 
     # 3. מצלמת Basler — 150fps

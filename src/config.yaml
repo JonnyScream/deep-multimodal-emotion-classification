@@ -40,6 +40,6 @@ stimuli:
     - "Speckle_6.csv"
   video_base_dir: "./Experiments"
   initial_baseline_sec: 30.0
-  inter_subblock_rest_sec: 12.0   # מנוחה בין תתי-בלוקים לטובת HRF של fNIRS
+  inter_subblock_rest_sec: 12.0   # מנוחה של 12 שניות בין שלשות רגשות (Positive / Neutral / Disgust) לטובת HRF של fNIRS
   inter_block_rest_sec: 15.0
   fullscreen: true

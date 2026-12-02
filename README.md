@@ -1,6 +1,6 @@
 # Multimodal Synchronized Recorder (fNIRS + EEG + Basler 150fps)
 
-A synchronized recording, post-processing, and quality-control visualization system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled video stimulus presentation.
+A synchronized recording, post-processing, and quality-control visualization system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled full-screen video stimulus presentation.
 
 ---
 
@@ -42,13 +42,15 @@ A synchronized recording, post-processing, and quality-control visualization sys
 
 ---
 
-## Required Directory Structure
+## Required Directory Structure & Stimulus Setup
 
-Ensure your working directory matches the layout and paths defined in `config.yaml`:
+1. **Extract `Finalvid.zip` into `Experiments/Finalvid/`:**
+   * Inside `Experiments/`, right-click `Finalvid.zip` and choose **"Extract to Finalvid\"** so that all `.mp4` files sit inside `Experiments/Finalvid/` (matching the `Finalvid\<clip>.mp4` paths inside `Speckle_1.csv`–`Speckle_6.csv`).
+2. Ensure your working directory matches the layout below:
 ```text
 project_dir/
 ├── src/                         # Code folder
-│   ├── multimodal_recorder.py   # Main synchronized recording script
+│   ├── multimodal_recorder.py   # Main synchronized recording + stimulus playback script
 │   ├── convert_to_mp4.py        # Converts face_video.avi -> MP4 preview & RGB X_video_aligned.npy
 │   ├── visualize_session.py     # Generates diagnostic PNG plots (requires convert_to_mp4.py first)
 │   └── config.yaml              # Experiment and hardware configuration
@@ -56,9 +58,20 @@ project_dir/
 │   ├── Speckle_1.csv            # Stimulus schedule files
 │   ├── ...
 │   ├── Speckle_6.csv
-│   └── <stimulus_videos>/       # Video files referenced inside the CSV schedules
+│   └── Finalvid/                # Extracted folder from Finalvid.zip containing all .mp4 stimuli
+│       ├── dogtail.mp4
+│       ├── cowcat.mp4
+│       └── ...
 └── environment.yml              # Conda dependencies file
 ```
+
+### How Stimulus Playback & Timing Work
+* **Automatic Timeline Construction:** When `stimuli.enabled: true` in `config.yaml`, `multimodal_recorder.py` parses `Speckle_1.csv`–`Speckle_6.csv` and presents videos in full screen (`Subject_Stimulus` window) synchronized to the LSL clock while `Operator Preview` shows the live Basler camera feed.
+* **Automatic Emotion Labeling:** Each video filename is automatically mapped to an emotion label (`0=Rest`, `1=Positive`, `2=Neutral`, `3=Disgust`) and logged in `event_markers.csv` and `y_aligned.npy`.
+* **Built-In HRF Rest Periods:**
+  * `30.0s` initial baseline (`INITIAL_BASELINE`) before block 1.
+  * `12.0s` sub-block rest (`SUBBLOCK_REST`) inserted automatically between every 3-video emotion triplet (`Positive` → `Neutral` → `Disgust`) to allow fNIRS hemodynamic response (HRF) recovery.
+  * `15.0s` inter-block rest (`INTER_BLOCK_REST`) between `Speckle_1` through `Speckle_6`.
 
 ---
 
@@ -84,25 +97,24 @@ project_dir/
 3. Click the **Play** button (top-left triangle) or open the **`Acquisition`** tab and verify that all 8 EEG channels (`Fz, C3, Cz, C4, Pz, PO7, Oz, PO8`) are streaming cleanly.
 
 ### Step 4: Review `config.yaml`
-* Verify `video_base_dir` points to `./Experiments` (or `../Experiments` when running from inside `src/`).
+* Verify `video_base_dir` points to `./Experiments` (automatically resolved whether run from `project_dir/` or `project_dir/src/`).
 * Optionally set `subject_id` in advance, or leave it blank (`""`) to enter it interactively at runtime.
 
 ---
 
 ## Running a Recording Session
 
-1. Navigate to `src/` inside the Conda environment and run the recorder script:
+1. From the **project root directory** (`project_dir/`), activate the Conda environment and run:
    ```bash
-   cd src
-   python multimodal_recorder.py --config config.yaml
+   python src/multimodal_recorder.py --config src/config.yaml
    ```
 2. Enter the **Subject ID** when prompted (if not set in `config.yaml`).
-3. The script will automatically connect to the `NIRS` and `EEG` LSL streams and initialize the Basler camera at 150 FPS.
+3. The script will validate that all stimulus videos exist in `Experiments/Finalvid/`, connect to the `NIRS` and `EEG` LSL streams, and initialize the Basler camera at 150 FPS.
 4. When prompted:
    ```text
    >>> Press ENTER to start synchronized recording (Video + fNIRS + Unicorn EEG) <<<
    ```
-   Press **ENTER**. The script will automatically wait for the first live fNIRS sample from Aurora before starting the stimulus timeline and recording data.
+   Press **ENTER**. The script will automatically wait for the first live fNIRS sample from Aurora before starting the full-screen stimulus timeline and recording data.
 5. **Manual Abort:** Press `Q` or `ESC` while focused on the `Operator Preview` window to safely stop the recording and save all data collected up to that point.
 
 ---
@@ -112,13 +124,13 @@ project_dir/
 Because `multimodal_recorder.py` streams raw video directly to disk (`face_video.avi` in lossless FFV1 format) to avoid exhausting RAM at 150 FPS, you **must run `convert_to_mp4.py` before running `visualize_session.py`**:
 
 ### Step 1: Convert `face_video.avi` to MP4 & `X_video_aligned.npy`
-Run `convert_to_mp4.py` from `src/` (works on either a single `.avi` file or an entire recordings root folder):
+Run `convert_to_mp4.py` (works on either a single `.avi` file or an entire recordings root folder):
 ```bash
 # Convert all sessions under the default recordings directory:
-python convert_to_mp4.py
+python src/convert_to_mp4.py
 
 # Or convert a single session video file:
-python convert_to_mp4.py --path "../../fNIRS_Basler_recordings/recordings/<session_folder>/face_video.avi"
+python src/convert_to_mp4.py --path "../../fNIRS_Basler_recordings/recordings/<session_folder>/face_video.avi"
 ```
 This creates two files inside the session directory without modifying `face_video.avi`:
 * `face_video_preview.mp4` — Standard MP4 video playable in Windows Media Player.
@@ -128,10 +140,10 @@ This creates two files inside the session directory without modifying `face_vide
 Once `X_video_aligned.npy` has been generated, run:
 ```bash
 # Auto-select the latest recorded session:
-python visualize_session.py
+python src/visualize_session.py
 
 # Or specify a specific session folder:
-python visualize_session.py --session_dir "../../fNIRS_Basler_recordings/recordings/<session_folder>"
+python src/visualize_session.py --session_dir "../../fNIRS_Basler_recordings/recordings/<session_folder>"
 ```
 This saves four PNG diagnostic plots inside `<session_dir>/outputs/`:
 * `01_sync_and_jitter.png` — Camera FPS stability and fNIRS sample age/lag.
