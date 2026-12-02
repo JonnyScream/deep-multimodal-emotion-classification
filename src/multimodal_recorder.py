@@ -2,7 +2,7 @@
 Multimodal Synchronized Recorder
 NIRx fNIRS + Unicorn EEG + Basler Camera (150fps)
 כותב וידאו ישירות לדיסק — לא צובר ב-RAM
-מסנכרן אוטומטית מול זרם ה-fNIRS ללא צורך ב-Trigger Stream נכנס ב-Aurora
+כולל שלב תצוגה מקדימה חיה (Live Preview) לבדיקת פנים, קליפ ראשון מוקפא ואותות fNIRS/EEG לפני תחילת ההקלטה
 """
 
 import argparse
@@ -44,15 +44,17 @@ def classify_video_emotion(video_rel_path):
 
 
 def resolve_experiments_dir(base_dir):
-    if os.path.isdir(base_dir):
-        return base_dir
-    alt_dir = os.path.normpath(os.path.join("..", base_dir))
-    if os.path.isdir(alt_dir):
-        return alt_dir
-    raise FileNotFoundError(
-        f"Experiments base directory not found at '{base_dir}' or '{alt_dir}'. "
-        "Please run from the project root directory or verify 'video_base_dir' in config.yaml."
-    )
+    """מאתר אוטומטית את תיקיית Experiments בין אם מריצים מהתיקייה הראשית או מתוך src/."""
+    candidates = [
+        base_dir,
+        os.path.join("..", os.path.basename(os.path.normpath(base_dir))),
+        "./Experiments",
+        "../Experiments",
+    ]
+    for cand in candidates:
+        if os.path.isdir(cand):
+            return cand
+    return base_dir
 
 
 # ──────────────────────────────────────────────
@@ -73,10 +75,15 @@ def build_experiment_timeline(stim_cfg):
         })
 
     csv_files = stim_cfg.get("schedule_files", [])
+    missing_videos = []
+
     for b_idx, csv_file in enumerate(csv_files):
         csv_path = os.path.join(base_dir, csv_file)
         if not os.path.exists(csv_path):
-            raise FileNotFoundError(f"Schedule file not found: {csv_path}")
+            raise FileNotFoundError(
+                f"Schedule file not found: '{csv_path}'. "
+                f"Verify that 'video_base_dir' points to your Experiments folder."
+            )
 
         block_code = f"B{b_idx + 1}"
         videos = []
@@ -96,33 +103,24 @@ def build_experiment_timeline(stim_cfg):
 
         videos.sort(key=lambda v: v["start"])
         prev_start = None
-        prev_emo_name = None
-        for idx_in_block, vid in enumerate(videos):
-            emo_name, emo_id = classify_video_emotion(vid["rel_path"])
-
-            # מנוחת תת-בלוק (12 שניות) בין שלשות רגשות או כשיש פער זמן >10 שניות
-            is_time_gap = prev_start is not None and (vid["start"] - prev_start) > 10.0
-            is_emotion_triplet_change = (
-                idx_in_block > 0 and idx_in_block % 3 == 0 and prev_emo_name is not None and emo_name != prev_emo_name
-            )
-            if (is_time_gap or is_emotion_triplet_change) and subblock_rest > 0:
+        for idx, vid in enumerate(videos):
+            # מנוחת HRF של 12 שניות בין שלשות סרטונים (Positive / Neutral / Disgust) או בקפיצת זמן >10 שניות
+            is_triplet_boundary = (idx > 0 and idx % 3 == 0)
+            is_time_gap = (prev_start is not None and (vid["start"] - prev_start) > 10.0)
+            if (is_triplet_boundary or is_time_gap) and subblock_rest > 0:
                 timeline.append({
                     "kind": "rest", "duration": subblock_rest,
-                    "marker": f"SUBBLOCK_REST_{block_code}_{idx_in_block}",
+                    "marker": f"SUBBLOCK_REST_{block_code}_{idx}",
                     "emotion_name": "Rest", "emotion_id": EMOTION_LABELS["Rest"],
                 })
-
             prev_start = vid["start"]
-            prev_emo_name = emo_name
 
+            emo_name, emo_id = classify_video_emotion(vid["rel_path"])
             full_path = os.path.normpath(
                 os.path.join(base_dir, vid["rel_path"].replace("\\", "/"))
             )
             if not os.path.exists(full_path):
-                raise FileNotFoundError(
-                    f"Stimulus video not found: {full_path}. "
-                    f"Make sure 'Finalvid.zip' is extracted into '{os.path.join(base_dir, 'Finalvid')}'."
-                )
+                missing_videos.append(full_path)
 
             vid_name = os.path.splitext(os.path.basename(full_path))[0]
             timeline.append({
@@ -141,7 +139,28 @@ def build_experiment_timeline(stim_cfg):
                 "emotion_name": "Rest", "emotion_id": EMOTION_LABELS["Rest"],
             })
 
+    if missing_videos:
+        sample_missing = "\n  - ".join(missing_videos[:5])
+        raise FileNotFoundError(
+            f"Missing {len(missing_videos)} stimulus video file(s), e.g.:\n  - {sample_missing}\n"
+            f"Make sure you extracted 'Finalvid.zip' into '{os.path.join(base_dir, 'Finalvid')}'."
+        )
+
+    total_sec = sum(item["duration"] for item in timeline)
+    print(f"[Stimuli] Built timeline with {len(timeline)} events (total duration: {total_sec / 60.0:.1f} min)")
     return timeline
+
+
+def get_first_video_preview_frame(timeline, fallback_screen):
+    """טוען את הפריים הראשון של הקליפ הראשון בציר הזמן כדי להציג אותו מוקפא לפני תחילת הניסוי."""
+    for ev in timeline:
+        if ev["kind"] == "video" and os.path.exists(ev["video_path"]):
+            cap = cv2.VideoCapture(ev["video_path"])
+            ret, frame = cap.read()
+            cap.release()
+            if ret and frame is not None:
+                return frame
+    return fallback_screen
 
 
 # ──────────────────────────────────────────────
@@ -186,19 +205,42 @@ def make_fixation_screen(width=1280, height=720):
     return screen
 
 
+def render_operator_hud(img, phase_text, fnirs_ok, fnirs_count, eeg_enabled, eeg_ok, eeg_count, extra_hint=""):
+    """מייצר עותק מוגדל וברור לתצוגת המפעיל עם חיווי חי על מצב המצלמה, fNIRS ו-EEG."""
+    disp = cv2.resize(img, (640, 480), interpolation=cv2.INTER_LINEAR)
+    overlay = disp.copy()
+    cv2.rectangle(overlay, (0, 0), (640, 118), (20, 20, 20), -1)
+    cv2.addWeighted(overlay, 0.72, disp, 0.28, 0, disp)
+
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    cv2.putText(disp, phase_text, (12, 26), font, 0.65, (0, 255, 255), 2, cv2.LINE_AA)
+
+    fnirs_color = (0, 230, 0) if fnirs_ok else (0, 140, 255)
+    fnirs_status = f"fNIRS (Aurora): OK ({fnirs_count} samples)" if fnirs_ok else "fNIRS (Aurora): WAITING FOR SIGNAL..."
+    cv2.putText(disp, fnirs_status, (12, 54), font, 0.55, fnirs_color, 2, cv2.LINE_AA)
+
+    if eeg_enabled:
+        eeg_color = (0, 230, 0) if eeg_ok else (0, 140, 255)
+        eeg_status = f"Unicorn EEG: OK ({eeg_count} samples)" if eeg_ok else "Unicorn EEG: WAITING FOR SIGNAL..."
+        cv2.putText(disp, eeg_status, (12, 80), font, 0.55, eeg_color, 2, cv2.LINE_AA)
+    else:
+        cv2.putText(disp, "Unicorn EEG: DISABLED", (12, 80), font, 0.55, (180, 180, 180), 1, cv2.LINE_AA)
+
+    if extra_hint:
+        cv2.putText(disp, extra_hint, (12, 106), font, 0.50, (255, 255, 255), 1, cv2.LINE_AA)
+
+    return disp
+
+
 def load_config(path):
-    if not os.path.exists(path):
-        for candidate in [
-            "config.yaml",
-            "config.yml",
-            os.path.join("src", "config.yaml"),
-            os.path.join("src", "config.yml"),
-        ]:
-            if os.path.exists(candidate):
-                path = candidate
-                break
-    with open(path, "r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    candidates = [path]
+    if path == "config.yaml":
+        candidates.extend(["src/config.yaml", "config.yml", "src/config.yml"])
+    for cand in candidates:
+        if os.path.exists(cand):
+            with open(cand, "r", encoding="utf-8") as f:
+                return yaml.safe_load(f)
+    raise FileNotFoundError(f"Configuration file not found: {path}")
 
 
 def create_session_dir(base_dir, subject_id):
@@ -336,7 +378,6 @@ def run(cfg_path):
     with open(os.path.join(session_dir, "session_config.yml"), "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
 
-    # אופציונלי בלבד (כבוי כברירת מחדל) — הסנכרון מתבצע אוטומטית דרך local_clock()
     marker_outlet = None
     if fnirs_cfg.get("send_lsl_markers", False):
         marker_info = StreamInfo("Emotion_Markers", "Markers", 1, 0, "string", "emotion_exp_markers")
@@ -344,15 +385,14 @@ def run(cfg_path):
 
     # 1. חיבור לזרמי LSL (fNIRS + EEG)
     fnirs_inlet = connect_lsl(fnirs_cfg["stream_type"], fnirs_cfg.get("stream_name", ""), label="fNIRS (Aurora)")
+    eeg_enabled = bool(eeg_cfg.get("enabled", False))
     eeg_inlet = (connect_lsl(eeg_cfg["stream_type"], eeg_cfg.get("stream_name", ""), label="Unicorn EEG")
-                 if eeg_cfg.get("enabled", False) else None)
+                 if eeg_enabled else None)
 
-    # 2. הכנת timeline ו-fixation
+    # 2. הכנת timeline, מסך קיבוע, והפריים הראשון של הקליפ הראשון לתצוגה מקדימה
     timeline = build_experiment_timeline(stim_cfg) if stim_cfg.get("enabled", False) else []
-    if timeline:
-        total_dur = sum(ev["duration"] for ev in timeline)
-        print(f"[Timeline] Loaded {len(timeline)} events (total duration: {total_dur / 60.0:.1f} min)")
     fixation = make_fixation_screen()
+    frozen_first_frame = get_first_video_preview_frame(timeline, fixation)
 
     # 3. מצלמת Basler — 150fps
     target_fps = float(cam_cfg.get("target_fps", 150.0))
@@ -372,7 +412,7 @@ def run(cfg_path):
     converter.OutputPixelFormat = pylon.PixelType_BGR8packed
     converter.OutputBitAlignment.Value = pylon.OutputBitAlignment_MsbAligned
 
-    # writer thread — כותב לדיסק ב-thread נפרד
+    # writer thread — מופעל מראש אך לא מקבל פריימים עד שהניסוי מתחיל בפועל
     video_path = os.path.join(session_dir, "face_video.avi")
     write_queue = queue.Queue(maxsize=int(target_fps * 3))
     writer_th = threading.Thread(
@@ -382,8 +422,7 @@ def run(cfg_path):
     )
     writer_th.start()
 
-    active_modalities = "Video + fNIRS" + (" + Unicorn EEG" if eeg_inlet is not None else "")
-    input(f"\n>>> Press ENTER to start synchronized recording ({active_modalities}) <<<\n")
+    # הפעלת המצלמה לתצוגה מקדימה חיה (ללא שמירה לדיסק/RAM עדיין)
     camera.StartGrabbing(pylon.GrabStrategy_LatestImageOnly)
 
     stim_win = "Subject_Stimulus"
@@ -392,22 +431,115 @@ def run(cfg_path):
         if stim_cfg.get("fullscreen", True):
             cv2.setWindowProperty(stim_win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
 
+    # האזנה ללחיצת ENTER בטרמינל במקביל לתצוגה החיה
+    start_experiment_event = threading.Event()
+
+    def _wait_for_terminal_enter():
+        try:
+            input()
+            start_experiment_event.set()
+        except EOFError:
+            pass
+
+    enter_thread = threading.Thread(target=_wait_for_terminal_enter, daemon=True)
+    enter_thread.start()
+
+    print("\n=========================================================================")
+    print("  LIVE PREVIEW MODE (NOT RECORDING YET)")
+    print("  1. Check participant face framing/focus in 'Operator Preview'.")
+    print("  2. Check frozen first clip frame on 'Subject_Stimulus'.")
+    print("  3. Verify fNIRS & EEG status indicators are GREEN (OK).")
+    print("  >>> Press ENTER in terminal (or SPACE/ENTER in preview window) to START <<<")
+    print("=========================================================================\n")
+
     aligned_fnirs, aligned_labels = [], []
     frame_timestamps, fnirs_timestamps = [], []
     eeg_samples_all, eeg_timestamps_all = [], []
     event_log = []
 
     latest_fnirs_sample, latest_fnirs_ts = None, None
-    event_idx = -1
-    event_start_clock = None
-    vid_cap = None
-    vid_fps = 30.0
-    current_emotion_id = EMOTION_LABELS["Rest"]
-    current_marker = "IDLE"
-    frames_captured = 0
-    waiting_printed = False
+    preview_fnirs_count = 0
+    preview_eeg_count = 0
+    aborted_in_preview = False
 
     try:
+        # ──────────────────────────────────────────────────────
+        # שלב א': תצוגה מקדימה חיה לפני תחילת הניסוי (ללא הקלטה)
+        # ──────────────────────────────────────────────────────
+        while camera.IsGrabbing() and not start_experiment_event.is_set():
+            while True:
+                s, ts = fnirs_inlet.pull_sample(timeout=0.0)
+                if s is None:
+                    break
+                latest_fnirs_sample, latest_fnirs_ts = s, ts
+                preview_fnirs_count += 1
+
+            if eeg_inlet is not None:
+                _, timestamps = eeg_inlet.pull_chunk(timeout=0.0)
+                if timestamps:
+                    preview_eeg_count += len(timestamps)
+
+            grabResult = camera.RetrieveResult(5000, pylon.TimeoutHandling_ThrowException)
+            if not grabResult.GrabSucceeded():
+                grabResult.Release()
+                continue
+
+            img = converter.Convert(grabResult).GetArray()
+            if resize_dim is not None:
+                img = cv2.resize(img, resize_dim, interpolation=cv2.INTER_AREA)
+
+            if timeline:
+                cv2.imshow(stim_win, frozen_first_frame)
+
+            hud = render_operator_hud(
+                img,
+                phase_text="PREVIEW ONLY (NOT RECORDING)",
+                fnirs_ok=(preview_fnirs_count > 0),
+                fnirs_count=preview_fnirs_count,
+                eeg_enabled=eeg_enabled,
+                eeg_ok=(preview_eeg_count > 0),
+                eeg_count=preview_eeg_count,
+                extra_hint="Press ENTER in terminal (or SPACE) to START | Q/ESC = quit",
+            )
+            cv2.imshow("Operator Preview (Q/ESC = abort)", hud)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (13, 10, 32):  # ENTER or SPACE in preview window
+                start_experiment_event.set()
+            elif key in (ord("q"), ord("Q"), 27):
+                print("Experiment aborted during live preview (no data recorded).")
+                aborted_in_preview = True
+                grabResult.Release()
+                break
+
+            grabResult.Release()
+
+        if aborted_in_preview:
+            return
+
+        # ניקוי שאריות buffer ישנות רגע לפני תחילת ההקלטה כדי שהסנכרון יתחיל נקי מ-t=0
+        while True:
+            s, ts = fnirs_inlet.pull_sample(timeout=0.0)
+            if s is None:
+                break
+            latest_fnirs_sample, latest_fnirs_ts = s, ts
+        if eeg_inlet is not None:
+            eeg_inlet.pull_chunk(timeout=0.0)
+
+        print(">>> EXPERIMENT STARTED — RECORDING IN PROGRESS <<<")
+
+        # ──────────────────────────────────────────────────────
+        # שלב ב': ריצת הניסוי והקלטה מסונכרנת ברקע
+        # ──────────────────────────────────────────────────────
+        event_idx = -1
+        event_start_clock = None
+        vid_cap = None
+        vid_fps = 30.0
+        current_emotion_id = EMOTION_LABELS["Rest"]
+        current_marker = "IDLE"
+        frames_captured = 0
+        waiting_printed = False
+
         while camera.IsGrabbing():
             # 1. fNIRS — משיכת הדגימה האחרונה
             while True:
@@ -416,7 +548,7 @@ def run(cfg_path):
                     break
                 latest_fnirs_sample, latest_fnirs_ts = s, ts
 
-            # 2. EEG — משיכת דגימות חדשות (לאחר שזרם ה-fNIRS החל לפעול)
+            # 2. EEG — משיכת דגימות חדשות
             if eeg_inlet is not None:
                 samples, timestamps = eeg_inlet.pull_chunk(timeout=0.0)
                 if timestamps and latest_fnirs_sample is not None:
@@ -431,7 +563,6 @@ def run(cfg_path):
                 grabResult.Release()
                 continue
 
-            # המתנה אוטומטית לדגימת fNIRS ראשונה מ-Aurora לפני תחילת הניסוי וההקלטה
             if latest_fnirs_sample is None:
                 if not waiting_printed:
                     print("[Sync] Waiting for first fNIRS sample from Aurora...")
@@ -481,7 +612,7 @@ def run(cfg_path):
                     if ret:
                         cv2.imshow(stim_win, vframe)
 
-            # 5. עיבוד פריים מהמצלמה -> queue -> דיסק (לא RAM)
+            # 5. כתיבת הפריים הנקי לדיסק (ללא HUD)
             img = converter.Convert(grabResult).GetArray()
             if resize_dim is not None:
                 img = cv2.resize(img, resize_dim, interpolation=cv2.INTER_AREA)
@@ -497,15 +628,30 @@ def run(cfg_path):
             fnirs_timestamps.append(latest_fnirs_ts)
 
             frames_captured += 1
-            cv2.imshow("Operator Preview (Q/ESC = abort)", img)
+
+            # עדכון תצוגת המפעיל עם חיווי הקלטה פעילה
+            if frames_captured % 3 == 0:
+                hud = render_operator_hud(
+                    img,
+                    phase_text=f"RECORDING | Event: {current_marker}",
+                    fnirs_ok=True,
+                    fnirs_count=len(aligned_fnirs),
+                    eeg_enabled=eeg_enabled,
+                    eeg_ok=(len(eeg_samples_all) > 0),
+                    eeg_count=len(eeg_samples_all),
+                    extra_hint="Press Q or ESC to abort and save",
+                )
+                cv2.imshow("Operator Preview (Q/ESC = abort)", hud)
+
             if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                 print("Experiment aborted manually.")
+                grabResult.Release()
                 break
 
             grabResult.Release()
 
     finally:
-        if vid_cap is not None:
+        if "vid_cap" in locals() and vid_cap is not None:
             vid_cap.release()
         camera.StopGrabbing()
         camera.Close()
@@ -513,6 +659,13 @@ def run(cfg_path):
 
         write_queue.put(None)
         writer_th.join()
+
+        if aborted_in_preview or len(aligned_fnirs) == 0:
+            if os.path.exists(video_path) and os.path.getsize(video_path) == 0:
+                os.remove(video_path)
+            print("[Session] No samples were recorded.")
+            return
+
         print(f"[Camera] {frames_captured} frames captured -> {video_path}")
 
         X_fnirs = np.array(aligned_fnirs, dtype=np.float32)
