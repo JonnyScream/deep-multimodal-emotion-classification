@@ -1,6 +1,6 @@
 # Multimodal Synchronized Recorder (fNIRS + EEG + Basler 150fps)
 
-A synchronized recording, post-processing, and quality-control visualization system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled full-screen video stimulus presentation.
+A synchronized recording, post-processing, and quality-control visualization system for brain signals (**NIRx fNIRS** and **g.tec Unicorn EEG**) combined with high-speed facial video capture (**Basler 150fps** direct-to-disk streaming) and controlled video stimulus presentation.
 
 ---
 
@@ -44,13 +44,13 @@ A synchronized recording, post-processing, and quality-control visualization sys
 
 ## Required Directory Structure & Stimulus Setup
 
-1. **Extract `Finalvid.zip` into `Experiments/Finalvid/`:**
-   * Inside `Experiments/`, right-click `Finalvid.zip` and choose **"Extract to Finalvid\"** so that all `.mp4` files sit inside `Experiments/Finalvid/` (matching the `Finalvid\<clip>.mp4` paths inside `Speckle_1.csv`–`Speckle_6.csv`).
-2. Ensure your working directory matches the layout below:
+1. **Extract `Finalvid.zip`:** Inside the `Experiments/` folder, extract `Finalvid.zip` into a subfolder named **`Finalvid/`** (e.g., right-click -> *"Extract to Finalvid\"*), because the CSV schedules reference paths as `Finalvid\<clip>.mp4`.
+2. Ensure your working directory matches the layout and paths defined in `src/config.yaml`:
+
 ```text
 project_dir/
 ├── src/                         # Code folder
-│   ├── multimodal_recorder.py   # Main synchronized recording + stimulus playback script
+│   ├── multimodal_recorder.py   # Main synchronized recording & stimulus presentation script
 │   ├── convert_to_mp4.py        # Converts face_video.avi -> MP4 preview & RGB X_video_aligned.npy
 │   ├── visualize_session.py     # Generates diagnostic PNG plots (requires convert_to_mp4.py first)
 │   └── config.yaml              # Experiment and hardware configuration
@@ -58,20 +58,16 @@ project_dir/
 │   ├── Speckle_1.csv            # Stimulus schedule files
 │   ├── ...
 │   ├── Speckle_6.csv
-│   └── Finalvid/                # Extracted folder from Finalvid.zip containing all .mp4 stimuli
+│   └── Finalvid/                # Extracted video clips referenced inside the CSV schedules
 │       ├── dogtail.mp4
-│       ├── cowcat.mp4
 │       └── ...
 └── environment.yml              # Conda dependencies file
 ```
 
-### How Stimulus Playback & Timing Work
-* **Automatic Timeline Construction:** When `stimuli.enabled: true` in `config.yaml`, `multimodal_recorder.py` parses `Speckle_1.csv`–`Speckle_6.csv` and presents videos in full screen (`Subject_Stimulus` window) synchronized to the LSL clock while `Operator Preview` shows the live Basler camera feed.
-* **Automatic Emotion Labeling:** Each video filename is automatically mapped to an emotion label (`0=Rest`, `1=Positive`, `2=Neutral`, `3=Disgust`) and logged in `event_markers.csv` and `y_aligned.npy`.
-* **Built-In HRF Rest Periods:**
-  * `30.0s` initial baseline (`INITIAL_BASELINE`) before block 1.
-  * `12.0s` sub-block rest (`SUBBLOCK_REST`) inserted automatically between every 3-video emotion triplet (`Positive` → `Neutral` → `Disgust`) to allow fNIRS hemodynamic response (HRF) recovery.
-  * `15.0s` inter-block rest (`INTER_BLOCK_REST`) between `Speckle_1` through `Speckle_6`.
+### How Stimulus Presentation & Automatic Emotion Labeling Work
+* When `stimuli.enabled: true` in `config.yaml`, `multimodal_recorder.py` parses `Speckle_1.csv`–`Speckle_6.csv` and verifies that all referenced `.mp4` files exist inside `Experiments/Finalvid/`.
+* **Timeline Structure:** Starts with a `30s` initial baseline (`INITIAL_BASELINE`), plays the stimulus clips full-screen (`Subject_Stimulus` window), automatically inserts `12s` HRF rest periods (`inter_subblock_rest_sec`) between every 3-video emotion triplet (`Positive` -> `Neutral` -> `Disgust`), and inserts `15s` rest periods (`inter_block_rest_sec`) between blocks.
+* **Automatic Emotion Labels:** Each clip is automatically mapped to `0=Rest`, `1=Positive`, `2=Neutral`, or `3=Disgust` and saved frame-by-frame in `y_aligned.npy` and `event_markers.csv`.
 
 ---
 
@@ -96,25 +92,27 @@ project_dir/
    * In the **`Network`** tab, enable **`Processed Data LSL Output`** (and ensure the **50 Hz Notch filter** is enabled in signal processing settings to prevent power-line hum).
 3. Click the **Play** button (top-left triangle) or open the **`Acquisition`** tab and verify that all 8 EEG channels (`Fz, C3, Cz, C4, Pz, PO7, Oz, PO8`) are streaming cleanly.
 
-### Step 4: Review `config.yaml`
-* Verify `video_base_dir` points to `./Experiments` (automatically resolved whether run from `project_dir/` or `project_dir/src/`).
+### Step 4: Review `src/config.yaml`
+* Verify `video_base_dir` points to `./Experiments` (the script automatically resolves `./Experiments` whether launched from the project root or from inside `src/`).
 * Optionally set `subject_id` in advance, or leave it blank (`""`) to enter it interactively at runtime.
 
 ---
 
-## Running a Recording Session
+## Running a Recording Session (Live Preview -> Recording)
 
-1. From the **project root directory** (`project_dir/`), activate the Conda environment and run:
+1. From the **project root directory** inside the Conda environment, run:
    ```bash
    python src/multimodal_recorder.py --config src/config.yaml
    ```
 2. Enter the **Subject ID** when prompted (if not set in `config.yaml`).
-3. The script will validate that all stimulus videos exist in `Experiments/Finalvid/`, connect to the `NIRS` and `EEG` LSL streams, and initialize the Basler camera at 150 FPS.
-4. When prompted:
-   ```text
-   >>> Press ENTER to start synchronized recording (Video + fNIRS + Unicorn EEG) <<<
-   ```
-   Press **ENTER**. The script will automatically wait for the first live fNIRS sample from Aurora before starting the full-screen stimulus timeline and recording data.
+3. **Live Preview Mode (Zero Data Recorded Yet):**
+   * Before recording begins, two interactive windows open immediately so you can verify the entire setup without polluting your dataset:
+     1. **`Subject_Stimulus`:** Displays the **frozen first frame of the first video clip** full-screen on the participant's monitor to verify framing, lighting, and display alignment.
+     2. **`Operator Preview`:** Displays the **live Basler camera feed** (upscaled to `640x480` for focus inspection) with a real-time green/orange HUD confirming active LSL signal reception from **fNIRS (Aurora)** and **Unicorn EEG**.
+   * No frames or sensor samples are saved to disk or RAM during this preview stage.
+4. **Start Experiment & Background Recording:**
+   * Once focus and live fNIRS/EEG indicators are green, press **`ENTER` in the terminal** (or **`SPACE` / `ENTER`** while focused on `Operator Preview`).
+   * The system flushes pre-start buffers, immediately begins synchronized background recording across all modalities (saving clean frames without the HUD overlay), and starts playing the stimulus timeline and video clips.
 5. **Manual Abort:** Press `Q` or `ESC` while focused on the `Operator Preview` window to safely stop the recording and save all data collected up to that point.
 
 ---
