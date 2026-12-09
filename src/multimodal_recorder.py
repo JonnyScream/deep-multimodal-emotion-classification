@@ -60,7 +60,7 @@ def resolve_experiments_dir(base_dir):
 # ──────────────────────────────────────────────
 # בניית timeline מה-CSV
 # ──────────────────────────────────────────────
-def build_experiment_timeline(stim_cfg):
+def build_experiment_timeline(stim_cfg, use_full_video_duration=True):
     timeline = []
     base_dir = resolve_experiments_dir(stim_cfg.get("video_base_dir", "./Experiments"))
     baseline_sec = float(stim_cfg.get("initial_baseline_sec", 30.0))
@@ -121,12 +121,22 @@ def build_experiment_timeline(stim_cfg):
             )
             if not os.path.exists(full_path):
                 missing_videos.append(full_path)
+                vid_duration = max(0.5, vid["end"] - vid["start"])
+            else:
+                vid_duration = max(0.5, vid["end"] - vid["start"])
+                if use_full_video_duration:
+                    cap_tmp = cv2.VideoCapture(full_path)
+                    v_fps = cap_tmp.get(cv2.CAP_PROP_FPS) or 30.0
+                    v_frames = cap_tmp.get(cv2.CAP_PROP_FRAME_COUNT)
+                    cap_tmp.release()
+                    if v_frames > 0:
+                        vid_duration = v_frames / v_fps
 
             vid_name = os.path.splitext(os.path.basename(full_path))[0]
             timeline.append({
                 "kind": "video",
                 "video_path": full_path,
-                "duration": max(0.5, vid["end"] - vid["start"]),
+                "duration": vid_duration,
                 "marker": f"VID_{block_code}_{emo_name}_{vid_name}",
                 "emotion_name": emo_name,
                 "emotion_id": emo_id,
@@ -390,7 +400,8 @@ def run(cfg_path):
                  if eeg_enabled else None)
 
     # 2. הכנת timeline, מסך קיבוע, והפריים הראשון של הקליפ הראשון לתצוגה מקדימה
-    timeline = build_experiment_timeline(stim_cfg) if stim_cfg.get("enabled", False) else []
+    use_full_video = bool(exp_cfg.get("use_full_video_duration", True))
+    timeline = build_experiment_timeline(stim_cfg, use_full_video_duration=use_full_video) if stim_cfg.get("enabled", False) else []
     fixation = make_fixation_screen()
     frozen_first_frame = get_first_video_preview_frame(timeline, fixation)
 
@@ -535,6 +546,8 @@ def run(cfg_path):
         event_start_clock = None
         vid_cap = None
         vid_fps = 30.0
+        cur_vf = 0
+        video_ended = False
         current_emotion_id = EMOTION_LABELS["Rest"]
         current_marker = "IDLE"
         frames_captured = 0
@@ -574,7 +587,11 @@ def run(cfg_path):
 
             # 4. ניהול timeline
             if timeline:
-                need_next = (event_idx == -1) or ((now - event_start_clock) >= timeline[event_idx]["duration"])
+                need_next = (
+                    (event_idx == -1)
+                    or ((now - event_start_clock) >= timeline[event_idx]["duration"])
+                    or (use_full_video and video_ended)
+                )
                 if need_next:
                     if vid_cap is not None:
                         vid_cap.release()
@@ -589,6 +606,8 @@ def run(cfg_path):
 
                     ev = timeline[event_idx]
                     event_start_clock = now
+                    cur_vf = 0
+                    video_ended = False
                     current_emotion_id = ev["emotion_id"]
                     current_marker = ev["marker"]
                     if marker_outlet is not None:
@@ -603,14 +622,19 @@ def run(cfg_path):
                 ev = timeline[event_idx]
                 if ev["kind"] == "rest":
                     cv2.imshow(stim_win, fixation)
-                elif ev["kind"] == "video" and vid_cap is not None:
+                elif ev["kind"] == "video" and vid_cap is not None and not video_ended:
                     target_vf = int((now - event_start_clock) * vid_fps)
-                    cur_vf = int(vid_cap.get(cv2.CAP_PROP_POS_FRAMES))
-                    if target_vf > cur_vf:
-                        vid_cap.set(cv2.CAP_PROP_POS_FRAMES, target_vf)
-                    ret, vframe = vid_cap.read()
-                    if ret:
-                        cv2.imshow(stim_win, vframe)
+                    if target_vf >= cur_vf:
+                        vframe = None
+                        while cur_vf <= target_vf:
+                            ret, vf = vid_cap.read()
+                            if not ret:
+                                video_ended = True
+                                break
+                            vframe = vf
+                            cur_vf += 1
+                        if vframe is not None:
+                            cv2.imshow(stim_win, vframe)
 
             # 5. כתיבת הפריים הנקי לדיסק (ללא HUD)
             img = converter.Convert(grabResult).GetArray()

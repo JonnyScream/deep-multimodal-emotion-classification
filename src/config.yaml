@@ -4,6 +4,7 @@ experiment:
   subject_id: ""
   base_output_dir: "../../fNIRS_Basler_recordings/recordings"
   framework: "pytorch"
+  use_full_video_duration: true
 
 camera:
   target_fps: 150.0          # שונה מ-300 -> 150fps (פשרה rPPG + micro-expressions)
