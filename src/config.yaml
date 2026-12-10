@@ -24,6 +24,8 @@ eeg:
   stream_name: ""
   expected_srate: 250.0
   num_eeg_channels: 8
+  channel_names: ["FCz", "C3", "Oz", "C4", "Pz", "PO7", "DISCONNECTED", "PO8"]
+  active_channel_indices: [0, 1, 2, 3, 4, 5, 7]  # מסנן החוצה את ערוץ 7 (אינדקס 6) שנקרע
   zscore_normalize: true
 
 windowing:

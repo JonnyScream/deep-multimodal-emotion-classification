@@ -719,13 +719,19 @@ def run(cfg_path):
 
         if len(X_fnirs) > 0:
             fnirs_srate = fnirs_cfg.get("expected_srate", 10.17)
+            active_eeg_idx = eeg_cfg.get("active_channel_indices")
+            X_eeg_for_win = (
+                X_eeg_raw[:, active_eeg_idx]
+                if (X_eeg_raw is not None and active_eeg_idx)
+                else X_eeg_raw
+            )
             X_fnirs_win, X_eeg_win, y_win = prepare_training_windows(
                 fnirs_arr=X_fnirs, labels_arr=y_aligned, fnirs_ts_arr=fnirs_ts_arr,
                 window_sec=float(win_cfg["window_seconds"]),
                 overlap_ratio=float(win_cfg["overlap_ratio"]),
                 fnirs_srate=fnirs_srate,
                 fnirs_zscore=fnirs_cfg.get("zscore_normalize", True),
-                eeg_arr=X_eeg_raw, eeg_ts_arr=eeg_ts_arr,
+                eeg_arr=X_eeg_for_win, eeg_ts_arr=eeg_ts_arr,
                 eeg_zscore=eeg_cfg.get("zscore_normalize", True),
             )
             if X_fnirs_win is not None:
