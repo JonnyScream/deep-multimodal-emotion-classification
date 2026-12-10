@@ -36,10 +36,10 @@ stimuli:
   enabled: true
   schedule_files:
     - "Speckle_1.csv"
-    - "Speckle_2.csv"
+    # - "Speckle_2.csv"
     - "Speckle_3.csv"
-    - "Speckle_4.csv"
-    - "Speckle_5.csv"
+    # - "Speckle_4.csv"
+    # - "Speckle_5.csv"
     - "Speckle_6.csv"
   video_base_dir: "./Experiments"
   initial_baseline_sec: 30.0
