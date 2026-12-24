@@ -1,0 +1,11 @@
+# Configuration for data quality audit and baseline separability checks
+
+audit:
+  base_output_dir: "./Experiments"
+  max_sessions: 50
+  sync_jitter_threshold_ms: 15.0
+  snr_threshold_db: 3.0
+  linear_probe:
+    test_size: 0.2
+    cv_folds: 5
+  output_report_path: "./outputs/data_audit_report.json"

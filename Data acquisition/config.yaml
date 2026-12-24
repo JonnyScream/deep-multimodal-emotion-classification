@@ -35,12 +35,12 @@ windowing:
 stimuli:
   enabled: true
   schedule_files:
-    - "Speckle_1.csv"
-    # - "Speckle_2.csv"
-    - "Speckle_3.csv"
-    # - "Speckle_4.csv"
-    # - "Speckle_5.csv"
-    - "Speckle_6.csv"
+    # - "Speckle_1.csv"
+    - "Speckle_2.csv"
+    # - "Speckle_3.csv"
+    - "Speckle_4.csv"
+    - "Speckle_5.csv"
+    # - "Speckle_6.csv"
   video_base_dir: "./Experiments"
   initial_baseline_sec: 30.0
   inter_subblock_rest_sec: 12.0   # מנוחה של 12 שניות בין שלשות רגשות (Positive / Neutral / Disgust) לטובת HRF של fNIRS

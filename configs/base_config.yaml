@@ -1,0 +1,76 @@
+# Base configuration for Multimodal Emotion Classification
+
+experiment:
+  name: "multimodal_emotion_baseline"
+  seed: 42
+  output_dir: "./outputs"
+  device: "cuda"  # "cuda" or "cpu"
+
+data:
+  base_output_dir: "./Experiments" # Or wherever recorded sessions are stored
+  active_modalities: ["video", "eeg", "fnirs"]  # Subset: ["video"], ["eeg"], ["fnirs"], or any combination
+  video_mode: "raw"  # "raw" or "speckle" (Laser Speckle Contrast / Blood Flow)
+  image_size: [224, 224]
+  fps: 150
+  
+  # Temporal parameters & HRF lag
+  window_sec: 4.0
+  stride_sec: 1.0
+  modality_lags_sec:
+    video: 0.0
+    eeg: 0.0
+    fnirs: 4.0  # Hemodynamic Response Function delay offset for fNIRS
+
+  preprocessing:
+    eeg_bandpass: [1.0, 45.0]
+    fnirs_bandpass: [0.01, 0.20]
+    eeg_active_channels: [0, 1, 2, 3, 4, 5, 7] # Exclude disconnected channel 6
+    zscore_per_session: true
+
+  split:
+    strategy: "loso"  # "loso" (Leave-One-Subject-Out) or "group_kfold"
+    n_splits: 5
+    test_size: 0.2
+
+model:
+  num_classes: 4  # 0=Rest, 1=Positive, 2=Neutral, 3=Disgust
+  hidden_dim: 256
+  dropout: 0.3
+  modality_dropout_prob: 0.15 # Robustness via random modality dropping during training
+
+  video_encoder:
+    backbone: "videomae_small"  # options: "videomae_small", "resnet3d_18"
+    pretrained: true
+    freeze_backbone: false
+
+  eeg_encoder:
+    backbone: "eeg_cnn_transformer"  # multi-scale 1D-CNN + Transformer
+    in_channels: 7
+    seq_len: 1000 # 4s @ 250Hz
+    d_model: 128
+    n_heads: 4
+    n_layers: 2
+
+  fnirs_encoder:
+    backbone: "fnirs_transformer"  # Temporal Transformer / 1D-ResNet
+    in_channels: 16 # e.g. HbO + HbR channels
+    d_model: 128
+    n_heads: 4
+    n_layers: 2
+
+  fusion:
+    type: "cross_modal_attention"
+    n_heads: 8
+    n_layers: 2
+
+training:
+  batch_size: 8
+  epochs: 30
+  lr: 0.0001
+  weight_decay: 0.01
+  warmup_epochs: 3
+  gradient_accumulation_steps: 2
+  mixed_precision: true
+  early_stopping_patience: 7
+  class_weighted_loss: true
+  save_top_k: 3

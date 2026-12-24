@@ -1,0 +1,1 @@
+from .multimodal_classifier import MultimodalEmotionClassifier as MultimodalClassifier
